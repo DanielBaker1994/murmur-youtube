@@ -13,6 +13,10 @@ struct dbVoiceAnywhereApp: App {
         }
         .defaultSize(width: 860, height: 620)
         .windowResizability(.contentMinSize)
+        // Launch straight to the menu bar. SwiftUI opens the first `Window` scene by
+        // default; without this the front panel appears every time the app starts or
+        // `make install` relaunches it.
+        .defaultLaunchBehavior(.suppressed)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
@@ -40,6 +44,7 @@ struct dbVoiceAnywhereApp: App {
         }
         .defaultSize(width: 640, height: 560)
         .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
     }
 }
 
@@ -50,10 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stateObservation: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // A regular app now: dock icon, app menu, standard windows. The HUD is still a
-        // non-activating panel, so dictating into another app never steals its focus — that
-        // property belongs to the panel, not to the activation policy.
-        NSApp.setActivationPolicy(.regular)
+        // Menu bar only. No Dock icon, no front panel on launch — the HUD is a
+        // non-activating panel, so dictating into another app never steals its focus.
+        // The Info.plist sets `LSUIElement` for the same reason, which also stops the Dock
+        // from flashing an icon before this line runs; this keeps a bare `swift run` (no
+        // bundle, so no plist) behaving the same way.
+        NSApp.setActivationPolicy(.accessory)
 
         hud = HUDPanel(controller: controller)
 
@@ -67,15 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Write the dashboard up front so the menu item always opens something, even
         // before the first dictation.
         RunLog.regenerate()
-
-        // Every `make install` relaunches the app and drops its windows. Restoring the
-        // window when it was open last time keeps it from vanishing on each rebuild.
-        if UserDefaults.standard.bool(forKey: "comparisonWindowOpen") {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(400))
-                Self.showComparisonWindow()
-            }
-        }
 
         observeState()
         Log.app.info("dbVoiceAnywhere ready — hold \(Settings.shared.pushToTalkKey.displayName) to dictate")
@@ -108,8 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        let isOpen = NSApp.windows.contains { $0.title == "Engine comparison" && $0.isVisible }
-        UserDefaults.standard.set(isOpen, forKey: "comparisonWindowOpen")
         controller.deactivate()
     }
 
@@ -145,8 +141,25 @@ private struct MenuContent: View {
     @Bindable var controller: DictationController
     @State private var settings = Settings.shared
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        // The only way into the windows now that the app has no Dock icon and starts with
+        // none open.
+        Button("Open dbVoiceAnywhere") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .keyboardShortcut("o")
+
+        Button("Settings…") {
+            openSettings()
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        .keyboardShortcut(",")
+
+        Divider()
+
         Text("Hold \(settings.pushToTalkKey.displayName) to dictate")
 
         Divider()

@@ -66,6 +66,19 @@ final class DictationController {
     private var feedTask: Task<[AudioChunk], Never>?
     private var audioContinuation: AsyncStream<AudioChunk>.Continuation?
 
+    /// Identifies the utterance currently in flight.
+    ///
+    /// Every async step captures this value and re-checks it after each `await`. Tapping the
+    /// key repeatedly used to interleave two utterances: a release flipped the state back to
+    /// `.idle` while the previous start was still awaiting the microphone, the next press
+    /// began a fresh utterance, and the older start then resumed and overwrote the newer
+    /// one's engine, capture and audio continuation. The orphaned stream never finished, so
+    /// the finish pass waited on it forever — a stuck HUD and a hotkey that ignores you.
+    private var session = 0
+    private var startTask: Task<Void, Never>?
+    /// Backstop only: drops back to idle if a finish pass never returns.
+    private var finishWatchdog: Task<Void, Never>?
+
     /// Timestamps for the dashboard: when the key went down, and when it came up.
     private var holdStarted: Date?
     private var releasedAt: Date?
@@ -130,6 +143,14 @@ final class DictationController {
 
     private func beginDictation() {
         guard case .idle = state else { return }
+
+        // A new utterance. Any start still awaiting the microphone or the model belongs to
+        // an older session and will stand down at its next check.
+        session &+= 1
+        let current = session
+        startTask?.cancel()
+        capture.resetBufferCount()
+
         state = .starting
         transcript = ""
         holdStarted = Date()
@@ -137,16 +158,15 @@ final class DictationController {
         recorded.removeAll(keepingCapacity: true)
         engineName = isComparing ? "Comparing…" : Settings.shared.engine.displayName
 
-        Task { @MainActor in
+        startTask = Task { @MainActor in
+            guard await Permissions.requestMicrophone() else {
+                guard current == self.session else { return }
+                self.fail("Microphone access is off. Enable it in System Settings ▸ Privacy & Security ▸ Microphone.")
+                return
+            }
+
+            let engine = makeEngine()
             do {
-                guard await Permissions.requestMicrophone() else {
-                    fail("Microphone access is off. Enable it in System Settings ▸ Privacy & Security ▸ Microphone.")
-                    return
-                }
-
-                let engine = makeEngine()
-                self.engine = engine
-
                 let chunks = try await engine.start()
 
                 // Compare mode captures in *Apple's* format, not a format of our choosing.
@@ -161,6 +181,15 @@ final class DictationController {
                     throw TranscriptionError.noAudioFormat
                 }
 
+                // Both awaits above are long. The key may already be up, or a newer press
+                // may own the controller by now — in which case this engine must never be
+                // committed into shared state, or the newer session's teardown will wait on
+                // a stream nobody will ever finish.
+                guard current == self.session else {
+                    await engine.finish()
+                    return
+                }
+
                 // Audio must reach the engine in capture order. A stream plus a single
                 // draining task guarantees that; spawning a Task per buffer would not.
                 let (audioStream, audioContinuation) = AsyncStream<AudioChunk>.makeStream(
@@ -173,7 +202,7 @@ final class DictationController {
                 // collecting them separately could assemble the replay audio out of order
                 // and silently produce word-salad from the comparison.
                 let comparing = isComparing
-                self.feedTask = Task.detached(priority: .userInitiated) {
+                let feeding = Task.detached(priority: .userInitiated) {
                     var recording: [AudioChunk] = []
                     for await chunk in audioStream {
                         if comparing { recording.append(chunk) }
@@ -182,20 +211,29 @@ final class DictationController {
                     return recording
                 }
 
-                try capture.start(
-                    outputFormat: format,
-                    onBuffer: { chunk in
-                        audioContinuation.yield(chunk)
-                    },
-                    onLevel: { [weak self] level in
-                        Task { @MainActor in self?.updateLevel(level) }
-                    }
-                )
+                self.engine = engine
+                self.feedTask = feeding
 
-                // Bail out if the user already let go while we were spinning up.
-                guard case .starting = self.state else {
-                    await self.teardown()
-                    return
+                do {
+                    try capture.start(
+                        outputFormat: format,
+                        onBuffer: { chunk in
+                            audioContinuation.yield(chunk)
+                        },
+                        onLevel: { [weak self] level in
+                            Task { @MainActor in self?.updateLevel(level) }
+                        }
+                    )
+                } catch {
+                    // Undo the commit above before the outer catch files the error.
+                    capture.stop()
+                    audioContinuation.finish()
+                    feeding.cancel()
+                    self.audioContinuation = nil
+                    self.feedTask = nil
+                    self.engine = nil
+                    await engine.finish()
+                    throw error
                 }
 
                 self.state = .listening
@@ -204,13 +242,19 @@ final class DictationController {
                 self.consumeTask = Task { @MainActor in
                     do {
                         for try await chunk in chunks {
+                            guard current == self.session else { return }
                             self.transcript = chunk.text
                         }
                     } catch {
+                        guard current == self.session else { return }
                         self.fail(error.localizedDescription)
                     }
                 }
             } catch {
+                guard current == self.session else {
+                    await engine.finish()
+                    return
+                }
                 self.fail(error.localizedDescription)
             }
         }
@@ -222,23 +266,65 @@ final class DictationController {
         // it and pasting the same utterance twice. The window is wide: Parakeet transcribes
         // inside `finish()`, and smart cleanup adds up to 4s on top.
         guard state.isActive, state != .finishing else { return }
+
+        // A flick of the key, or a release before the tap delivered anything. There is
+        // nothing to transcribe, and finalizing an analyzer that has heard almost nothing
+        // is the exact case that wedges — drop it instead of paying for the finish pass.
+        // Two buffers is ~85ms at 48kHz: shorter than any word worth transcribing.
+        guard capture.bufferCount >= 2 else {
+            cancelDictation()
+            return
+        }
+
         state = .finishing
+        // A start still awaiting the microphone or the model is now stale. It must not
+        // commit an engine or a continuation into this teardown.
+        session &+= 1
+        let current = session
+        startTask?.cancel()
+        startTask = nil
         capture.stop()
         level = 0
         releasedAt = Date()
 
+        // Backstop only. Everything below should return; if an engine wedges anyway, the
+        // HUD must not stay up with the hotkey deaf to further presses.
+        let deadline = isComparing ? 30.0 : 15.0
+        finishWatchdog?.cancel()
+        finishWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(deadline))
+            guard !Task.isCancelled, let self,
+                  current == self.session,
+                  case .finishing = self.state
+            else { return }
+            Log.app.error("dictation finish exceeded \(Int(deadline), privacy: .public)s; dropping back to idle")
+            self.cancelDictation()
+        }
+
         Task { @MainActor in
+            // Take local ownership of this utterance's pieces before the first await, so a
+            // later press can never have its own engine or stream finished by this pass.
+            let continuation = audioContinuation
+            audioContinuation = nil
+            continuation?.finish()
+
+            let feeding = feedTask
+            feedTask = nil
+            let finishingEngine = engine
+            engine = nil
+            let consumption = consumeTask
+            consumeTask = nil
+            let watchdog = finishWatchdog
+            defer { watchdog?.cancel() }
+
             // Drain every captured buffer into the engine before asking it to finalize,
             // or the tail of the utterance gets dropped.
-            audioContinuation?.finish()
-            audioContinuation = nil
-            recorded = await feedTask?.value ?? []
-            feedTask = nil
+            recorded = await feeding?.value ?? []
+            await finishingEngine?.finish()
+            await consumption?.value
 
-            await engine?.finish()
-            await consumeTask?.value
-            consumeTask = nil
-            engine = nil
+            // The watchdog fired, or a new utterance has started: this run is abandoned.
+            guard current == self.session else { return }
 
             if isComparing {
                 await runComparison()
@@ -274,6 +360,11 @@ final class DictationController {
     }
 
     private func cancelDictation() {
+        session &+= 1
+        startTask?.cancel()
+        startTask = nil
+        finishWatchdog?.cancel()
+        finishWatchdog = nil
         capture.stop()
         audioContinuation?.finish()
         audioContinuation = nil
@@ -289,19 +380,6 @@ final class DictationController {
         state = .idle
         transcript = ""
         level = 0
-    }
-
-    private func teardown() async {
-        capture.stop()
-        audioContinuation?.finish()
-        audioContinuation = nil
-        await feedTask?.value
-        feedTask = nil
-        await engine?.finish()
-        engine = nil
-        consumeTask?.cancel()
-        consumeTask = nil
-        state = .idle
     }
 
     // MARK: - Helpers

@@ -38,25 +38,30 @@ struct HUDView: View {
         .background { backdrop }
     }
 
-    /// Material, then the photo, then the hairline bevel — in that order, so the artwork
-    /// sits *on* the glass rather than being blurred by it. `artworkOpacity` keeps it faint
-    /// enough that the transcript stays the only thing you read.
+    /// Material, then the photo, then the hairline bevel.
+    ///
+    /// The photo hangs off the shape rather than sitting in a `ZStack` with it: a
+    /// fill-aspect image there reports a size larger than the pill, which grows the stack,
+    /// and `clipShape` then masks to *that* larger frame — leaving a square photo bleeding
+    /// out past the rounded corners. An overlay never affects layout, so the clip is the
+    /// pill exactly.
     private var backdrop: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        return ZStack {
-            shape.fill(.ultraThinMaterial)
-
-            if let artwork = HUDArtwork.image {
-                Image(nsImage: artwork)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .opacity(DS.Material.artworkOpacity)
+        // A capsule rather than a rounded rectangle with a hand-picked radius: the ends are
+        // always true semicircles, and no literal needs to live in the view.
+        let shape = Capsule(style: .continuous)
+        return shape
+            .fill(.ultraThinMaterial)
+            .overlay {
+                if let artwork = HUDArtwork.image {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .opacity(DS.Material.artworkOpacity)
+                }
             }
-
-            shape.strokeBorder(.white.opacity(0.12), lineWidth: 1)
-        }
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 1) }
+            .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
     }
 
     private var isError: Bool {

@@ -37,10 +37,12 @@
 	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
-	<!-- A regular app: dock icon, app menu, standard windows. The menu bar item remains
-	     for status and the hotkey while you're working elsewhere, but it is secondary. -->
+	<!-- Menu bar only: no Dock icon, no front panel at launch. The app is still a normal
+	     app — it can show windows when asked — but it must not appear in the Dock or open
+	     anything until the user picks it from the menu bar. `setActivationPolicy(.accessory)`
+	     in code does the same thing; this stops the Dock flashing an icon before it runs. -->
 	<key>LSUIElement</key>
-	<false/>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>

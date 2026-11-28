@@ -13,6 +13,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
     private var transcriber: SpeechTranscriber?
     private var analyzer: SpeechAnalyzer?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var chunkContinuation: AsyncThrowingStream<TranscriptionChunk, Error>.Continuation?
     private var resultsTask: Task<Void, Never>?
 
     /// Text the engine has committed. Volatile results are appended on top for display
@@ -64,6 +65,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
         finalizedText = ""
 
         let (chunks, chunkContinuation) = AsyncThrowingStream<TranscriptionChunk, Error>.makeStream()
+        self.chunkContinuation = chunkContinuation
 
         // Drain the transcriber's results into our simpler chunk stream.
         resultsTask = Task { [weak self] in
@@ -96,13 +98,24 @@ actor AppleSpeechEngine: TranscriptionEngine {
         inputContinuation?.finish()
         inputContinuation = nil
 
-        do {
-            try await analyzer?.finalizeAndFinishThroughEndOfInput()
-        } catch {
-            Log.speech.error("finalize failed: \(error.localizedDescription)")
-            await analyzer?.cancelAndFinishNow()
+        if let analyzer {
+            // `finalizeAndFinishThroughEndOfInput` does not return when the analyzer has
+            // heard almost nothing: a 40 ms utterance wedges it indefinitely, which hangs
+            // the controller's finish pass and leaves the HUD up with the hotkey deaf.
+            // Give it a deadline rather than trusting it.
+            let settled = await Self.settle(analyzer, within: .seconds(5))
+            if !settled {
+                Log.speech.error("finalize did not return within 5s; cancelling the analyzer")
+                // Deliberately not awaited: if finalization is wedged, the cancel can wedge
+                // on the same analyzer, and this must not cost the caller a second wait.
+                Task.detached { await analyzer.cancelAndFinishNow() }
+            }
         }
 
+        // The controller waits on this stream to know the transcript is complete. If no
+        // final result ever arrived, end it here so that wait cannot outlive the utterance.
+        chunkContinuation?.finish()
+        chunkContinuation = nil
         analyzer = nil
         transcriber = nil
         resultsTask = nil
@@ -124,6 +137,29 @@ actor AppleSpeechEngine: TranscriptionEngine {
     }
 
     // MARK: - Setup helpers
+
+    /// Races finalization against a deadline. Returns `false` if the deadline won.
+    ///
+    /// Two unstructured tasks rather than a task group on purpose: a group waits for every
+    /// child on scope exit, and the whole problem is that one of these may never return.
+    private static func settle(_ analyzer: SpeechAnalyzer, within deadline: Duration) async -> Bool {
+        let gate = Gate()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            Task {
+                do {
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                } catch {
+                    Log.speech.error("finalize failed: \(error.localizedDescription)")
+                    await analyzer.cancelAndFinishNow()
+                }
+                if gate.fire() { continuation.resume(returning: true) }
+            }
+            Task {
+                try? await Task.sleep(for: deadline)
+                if gate.fire() { continuation.resume(returning: false) }
+            }
+        }
+    }
 
     /// The dictionary's words, handed to the analyzer as contextual strings.
     ///
@@ -172,5 +208,20 @@ actor AppleSpeechEngine: TranscriptionEngine {
         } catch {
             throw TranscriptionError.modelInstallFailed(error.localizedDescription)
         }
+    }
+}
+
+/// Fires at most once, so racing finalization against a deadline can never resume the same
+/// continuation twice.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func fire() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !fired else { return false }
+        fired = true
+        return true
     }
 }

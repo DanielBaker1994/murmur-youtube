@@ -16,6 +16,17 @@ final class AudioCapture: @unchecked Sendable {
     /// Called on the audio thread with a 0…1 RMS level, for the HUD waveform.
     private nonisolated(unsafe) var onLevel: (@Sendable (Float) -> Void)?
 
+    /// Buffers the tap has delivered since `start()`.
+    ///
+    /// Read from the main actor only as a "did anything arrive at all" signal, so that a
+    /// flick of the key can be dropped before paying for a transcription pass. Only the
+    /// audio thread writes it, and an Int survives that read on every platform we build for.
+    private nonisolated(unsafe) var deliveredBuffers = 0
+
+    var bufferCount: Int { deliveredBuffers }
+
+    func resetBufferCount() { deliveredBuffers = 0 }
+
     func start(
         outputFormat: AVAudioFormat,
         onBuffer: @escaping @Sendable (AudioChunk) -> Void,
@@ -26,6 +37,7 @@ final class AudioCapture: @unchecked Sendable {
         self.onBuffer = onBuffer
         self.onLevel = onLevel
         self.outputFormat = outputFormat
+        deliveredBuffers = 0
 
         let input = engine.inputNode
         let nativeFormat = input.outputFormat(forBus: 0)
@@ -59,6 +71,7 @@ final class AudioCapture: @unchecked Sendable {
     // MARK: - Audio thread
 
     private func handle(_ buffer: AVAudioPCMBuffer) {
+        deliveredBuffers &+= 1
         onLevel?(Self.rms(of: buffer))
 
         guard let outputFormat else { return }
