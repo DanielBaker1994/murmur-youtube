@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The design system for Murmur YouTube.
+/// The design system for dbVoiceAnywhere.
 ///
 /// Direction: 1980s portable field recorders and cassette decks — Sony TC-D5, Marantz PMD,
 /// Nakamichi, Braun. Equipment, not theme. Every value a view needs lives here; components
@@ -139,6 +139,10 @@ enum DS {
         static let lampSpecular: Double = 0.45
         /// How far an unlit lamp sits below the lit value.
         static let lampUnlitOpacity: Double = 0.22
+
+        // HUD artwork — the optional photo behind the dictation pill. Deliberately faint:
+        // it should read as something seen through smoked acrylic, not as a picture.
+        static let artworkOpacity: Double = 0.13
 
         // Segmented readout — the tape counter and timings.
         /// Stroke width of a seven-segment bar.

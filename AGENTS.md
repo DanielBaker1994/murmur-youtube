@@ -15,7 +15,7 @@ whatever had focus. Two independent implementations:
 |---|---|---|
 | Language | Swift 6 | C# / .NET 10 |
 | UI | SwiftUI | Avalonia |
-| Speech | Apple `SpeechAnalyzer`, or Parakeet via FluidAudio | Parakeet via sherpa-onnx |
+| Speech | Apple `SpeechAnalyzer` (Parakeet is disabled in this build) | Parakeet via sherpa-onnx |
 | Location | repo root | `windows/` |
 
 **The macOS app works and is in daily use.**
@@ -38,7 +38,7 @@ a failing vector without changing the other is how the two silently diverge — 
 of them can be exercised by hand.
 
 ```bash
-swift test --filter VectorTests                    # macOS side
+make test                                          # macOS side
 cd windows && dotnet test Murmur.CrossPlatform.slnf # Windows side, runs anywhere
 ```
 
@@ -64,6 +64,13 @@ iCloud-synced folder and the sync engine touches files mid-compile. **Always bui
 writes a `.build/` directory into iCloud, which makes every subsequent build minutes slower.
 If you see this error, wait a few seconds and retry.
 
+**A bare `swift build` or `swift test` also fails with "plugin for module 'SwiftUIMacros'
+not found" on a CommandLineTools-only Mac.** The macOS 27 SDK declares `@State` as an
+external macro, and its plugin ships inside Xcode, not with the tools. The `Makefile` detects
+the missing plugin and pins the newest installed SDK where `@State` is still a property
+wrapper, so **use `make build` / `make test`**, not the bare `swift` commands. An Xcode
+toolchain makes the workaround switch itself off.
+
 **Compare mode doesn't type anything.** By design — `Settings.compareMode` runs every engine
 on one recording and shows them side by side. If both injected, two transcripts would fight
 over one text field. This is the single most confusing behaviour in the app.
@@ -85,7 +92,7 @@ invisible to SwiftUI's state graph. Don't "clean that up" into `@State`.
 
 ## Design system
 
-`Sources/MurmurYouTube/UI/DesignSystem.swift` defines every colour, size, radius, duration
+`Sources/dbVoiceAnywhere/UI/DesignSystem.swift` defines every colour, size, radius, duration
 and material token. **Views must not contain literal values.** If a component needs a number
 that isn't a token, add the token rather than inlining it.
 
@@ -112,7 +119,7 @@ shows as **on** while the app is untrusted. The `Makefile` auto-detects a Develo
 If a grant does get wedged, reset that one row — never toggle, and never omit the bundle ID:
 
 ```bash
-tccutil reset Accessibility ai.pivotstudio.murmur-youtube
+tccutil reset Accessibility ai.pivotstudio.dbvoiceanywhere
 ```
 
 A bare `tccutil reset Accessibility` wipes every app on the machine. Then quit System

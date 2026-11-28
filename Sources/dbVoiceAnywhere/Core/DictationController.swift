@@ -14,9 +14,9 @@ import Observation
 func engineForCurrentSetting() -> any TranscriptionEngine {
     // Always invoked from `beginDictation`, which runs on the main actor.
     MainActor.assumeIsolated {
+        // Parakeet is not offered in this build — selecting it would download a model.
         switch Settings.shared.engine {
         case .apple: AppleSpeechEngine()
-        case .parakeet: ParakeetEngine()
         }
     }
 }
@@ -325,7 +325,7 @@ final class DictationController {
             return
         }
 
-        transcript = "Running both engines…"
+        transcript = "Transcribing…"
 
         let group = UUID().uuidString
         let held = releasedAt.timeIntervalSince(holdStarted)

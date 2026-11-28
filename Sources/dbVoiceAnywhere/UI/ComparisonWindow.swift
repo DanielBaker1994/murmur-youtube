@@ -95,7 +95,7 @@ struct ComparisonWindow: View {
                     }
                 } label: {
                     Label(
-                        isRecording ? "Stop" : "Record all three",
+                        isRecording ? "Stop" : "Record",
                         systemImage: isRecording ? "stop.circle.fill" : "record.circle"
                     )
                     .font(.system(size: 15, weight: .semibold))
@@ -118,8 +118,8 @@ struct ComparisonWindow: View {
         if isRecording { return "Recording — click Stop when you're done talking." }
         if !controller.transcript.isEmpty { return controller.transcript }
         return WisprReader.isInstalled
-            ? "Click Record, talk, click Stop. Apple, Parakeet and Wispr Flow all hear it."
-            : "Click Record, talk, click Stop. Wispr Flow isn't installed, so it's Apple vs Parakeet."
+            ? "Click Record, talk, click Stop. Apple and Wispr Flow both hear it."
+            : "Click Record, talk, click Stop. Apple's on-device engine transcribes it."
     }
 
     private var emptyState: some View {
@@ -130,8 +130,8 @@ struct ComparisonWindow: View {
             Text("Hold \(settings.pushToTalkKey.displayName), say a sentence, let go.")
                 .font(.system(size: 15, weight: .semibold))
             Text(settings.compareMode
-                 ? "Both engines run on that one recording and appear here."
-                 : "Turn on Compare mode in the menu bar to see both engines at once.")
+                 ? "That one recording is transcribed here."
+                 : "Turn on Compare mode in the menu bar to log a recording here.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -164,8 +164,8 @@ private struct ComparisonCard: View {
         return String(format: "%@ %.1f× faster · %.2fs ahead", best.engine, ratio, delta)
     }
 
-    /// Case and punctuation are normalized away: Apple auto-punctuates and Parakeet
-    /// doesn't, and that's a formatting difference, not a recognition error.
+    /// Case and punctuation are normalized away: formatting differences are not recognition
+    /// errors, and Apple auto-punctuates. Hence "same words" rather than "identical text".
     private var verdict: (String, Color) {
         if Set(runs.map(\.text)).count == 1 { return ("identical", .green) }
         let normalized = Set(runs.map {
@@ -208,13 +208,6 @@ private struct ComparisonCard: View {
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.green)
-            } else if runs.count == 1 {
-                HStack(spacing: 5) {
-                    ProgressView().controlSize(.small)
-                    Text("running second engine…")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
 
             Divider()

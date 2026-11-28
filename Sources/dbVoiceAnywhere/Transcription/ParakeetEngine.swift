@@ -4,6 +4,11 @@ import Foundation
 
 /// NVIDIA Parakeet TDT 0.6B, compiled to CoreML and run on the Neural Engine via FluidAudio.
 ///
+/// **Not offered in this build.** Parakeet would fetch ~470 MB from HuggingFace on first
+/// use, which this build must never do, so `SpeechEngineChoice` has no Parakeet case and the
+/// download below sits behind `if false`. The code is kept intact for machines where that
+/// download is permitted.
+///
 /// **Batch, not streaming.** Audio is accumulated while the key is held and transcribed in
 /// one pass on release. That's a deliberate trade: at ~100× realtime a 30-second utterance
 /// resolves in roughly a third of a second, which is imperceptible for push-to-talk — but
@@ -99,6 +104,15 @@ actor ParakeetEngine: TranscriptionEngine {
 
 }
 
+/// Why Parakeet can't run in this build.
+enum ParakeetUnavailable: LocalizedError {
+    case downloadsDisabled
+
+    var errorDescription: String? {
+        "Parakeet is disabled in this build: it would download an external AI model."
+    }
+}
+
 /// Process-wide model cache.
 ///
 /// Loading is expensive — ~470 MB downloaded on first ever run, then a few seconds from
@@ -110,13 +124,13 @@ actor ParakeetModels {
 
     /// Whether the models are already on disk, checked without loading them.
     ///
-    /// `nonisolated` and filesystem-based on purpose: the menu needs this synchronously
-    /// while drawing, and an in-memory "have I loaded yet" flag would wrongly report
-    /// "not downloaded" on every fresh launch.
+    /// `nonisolated` and filesystem-based on purpose: an in-memory "have I loaded yet"
+    /// flag would wrongly report "not downloaded" on every fresh launch. The folder name
+    /// carries FluidAudio's `-coreml` suffix.
     nonisolated static var isDownloaded: Bool {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let encoder = support
-            .appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3/Encoder.mlmodelc")
+            .appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3-coreml/Encoder.mlmodelc")
         return FileManager.default.fileExists(atPath: encoder.path)
     }
 
@@ -131,18 +145,26 @@ actor ParakeetModels {
         if let loadTask { return try await loadTask.value }
 
         let task = Task<AsrManager, Error> {
-            // Built as a value first: os.Logger requires a literal interpolation, so a
-            // ternary can't be passed directly as the argument.
-            let stage = Self.isDownloaded
-                ? "loading models from disk"
-                : "downloading models (~470 MB, one time)"
-            Log.speech.info("Parakeet: \(stage, privacy: .public)")
-            let started = Date()
-            let models = try await AsrModels.downloadAndLoad(version: .v3, encoderPrecision: .int8)
-            let manager = AsrManager(config: .default)
-            try await manager.loadModels(models)
-            Log.speech.info("Parakeet: ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1))s")
-            return manager
+            // Parakeet's models are fetched from HuggingFace the first time this runs
+            // (~470 MB). This build must not download an external AI model — it is used
+            // on a work machine, where the Apple engine is the intended transcriber — so
+            // the download path is disabled outright. Flip this to `if true` only where
+            // that download is permitted.
+            if false {
+                // Built as a value first: os.Logger requires a literal interpolation, so a
+                // ternary can't be passed directly as the argument.
+                let stage = Self.isDownloaded
+                    ? "loading models from disk"
+                    : "downloading models (~470 MB, one time)"
+                Log.speech.info("Parakeet: \(stage, privacy: .public)")
+                let started = Date()
+                let models = try await AsrModels.downloadAndLoad(version: .v3, encoderPrecision: .int8)
+                let manager = AsrManager(config: .default)
+                try await manager.loadModels(models)
+                Log.speech.info("Parakeet: ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1))s")
+                return manager
+            }
+            throw ParakeetUnavailable.downloadsDisabled
         }
         loadTask = task
 

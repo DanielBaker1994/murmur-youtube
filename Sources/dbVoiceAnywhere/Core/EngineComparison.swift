@@ -25,9 +25,12 @@ enum EngineComparison {
         // Sequential, not concurrent: two engines racing for the ANE and CPU would
         // contaminate each other's timings. So this is not a live race — each engine is
         // timed in isolation and the *measured* durations are what get compared.
+        //
+        // Parakeet is absent on purpose: it would download a model, which this build
+        // must never do. Apple is the only local engine; Wispr Flow, when installed, is
+        // added separately from its own database by `DictationController`.
         for (name, engine) in [
             ("Apple", AppleSpeechEngine() as any TranscriptionEngine),
-            ("Parakeet", ParakeetEngine() as any TranscriptionEngine),
         ] {
             let result = await measure(name: name, engine: engine, chunks: chunks)
             results.append(result)

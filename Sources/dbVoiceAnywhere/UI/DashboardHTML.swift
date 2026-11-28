@@ -30,7 +30,7 @@ enum DashboardHTML {
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <!-- The app rewrites this file after every dictation; the page just reloads. -->
         <meta http-equiv="refresh" content="3">
-        <title>Murmur YouTube — engine comparison</title>
+        <title>dbVoiceAnywhere — engine comparison</title>
         <style>
         :root{--bg:#fbfbfd;--panel:#fff;--ink:#1d1d1f;--muted:#6e6e73;--line:#e3e3e8;
               --accent:#6b8cff;--accent2:#c278ff;--good:#1a9c5b;}
@@ -100,13 +100,13 @@ enum DashboardHTML {
         <h1>Engine comparison</h1>
         <div class="bar">
           <div class="sub"><span class="dot"></span>live — reloads every 3s · \(runs.count) dictation\(runs.count == 1 ? "" : "s") recorded</div>
-          \(runs.isEmpty ? "" : "<a class=\"btn\" href=\"murmuryt://clear\">Clear results</a>")
+          \(runs.isEmpty ? "" : "<a class=\"btn\" href=\"dbvoiceanywhere://clear\">Clear results</a>")
         </div>
         \(body)
         <footer>
           Process time is release → text ready: the latency you actually feel. RTF is hold
           duration ÷ process time. Apple streams text while you talk, so its felt latency is
-          lower than these numbers suggest; Parakeet resolves everything on release.
+          lower than these numbers suggest.
         </footer>
         </div></body></html>
         """
@@ -117,8 +117,8 @@ enum DashboardHTML {
         <div class="panel empty">
           <p class="lead">Hold <kbd>\(escape(key))</kbd>, say a sentence, let go.</p>
           <p>\(compareMode
-              ? "Both engines will run on that one recording and appear here side by side."
-              : "Compare mode is off — turn it on in the menu bar to see both engines at once.")</p>
+              ? "The recording will be transcribed and appear here."
+              : "Compare mode is off — turn it on in the menu bar to log a recording here.")</p>
           <p class="hint">Nothing to click here. This page fills in on its own.</p>
         </div>
         """
@@ -133,8 +133,8 @@ enum DashboardHTML {
         let fastest = runs.min(by: { $0.processSeconds < $1.processSeconds })?.engine
 
         // Compared on normalized text — case and punctuation differences aren't recognition
-        // errors, and Apple auto-punctuates while Parakeet doesn't. Hence "same words"
-        // rather than "identical text": the rendered strings can still look different.
+        // errors, and Apple auto-punctuates. Hence "same words" rather than "identical
+        // text": the rendered strings can still look different.
         let sameWords = Set(runs.map { normalized($0.text) }).count == 1
         let exact = Set(runs.map(\.text)).count == 1
         let verdict = exact ? "identical" : (sameWords ? "same words" : "words differ")

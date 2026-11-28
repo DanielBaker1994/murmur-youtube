@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Brand palette. Deliberately minimal for the skeleton — this is the surface the real
@@ -34,15 +35,28 @@ struct HUDView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
         .frame(width: 340, height: 76)
-        .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(.white.opacity(0.12), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        .background { backdrop }
+    }
+
+    /// Material, then the photo, then the hairline bevel — in that order, so the artwork
+    /// sits *on* the glass rather than being blurred by it. `artworkOpacity` keeps it faint
+    /// enough that the transcript stays the only thing you read.
+    private var backdrop: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return ZStack {
+            shape.fill(.ultraThinMaterial)
+
+            if let artwork = HUDArtwork.image {
+                Image(nsImage: artwork)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .opacity(DS.Material.artworkOpacity)
+            }
+
+            shape.strokeBorder(.white.opacity(0.12), lineWidth: 1)
         }
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
     }
 
     private var isError: Bool {

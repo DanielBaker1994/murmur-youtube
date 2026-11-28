@@ -2,19 +2,19 @@ import Foundation
 import Observation
 
 /// Which speech engine transcribes an utterance.
+///
+/// Parakeet is deliberately not a case here: offering it in the UI would invite a ~470 MB
+/// model download, which this build must never do. The engine code remains in
+/// `ParakeetEngine.swift`, gated behind `if false`, for machines where that download is
+/// permitted.
 enum SpeechEngineChoice: String, CaseIterable, Sendable {
     case apple
-    case parakeet
 
     var displayName: String {
         switch self {
         case .apple: "Apple (streaming)"
-        case .parakeet: "Parakeet (batch)"
         }
     }
-
-    /// Apple shows text while you talk; Parakeet only resolves on release.
-    var showsLiveText: Bool { self == .apple }
 }
 
 @MainActor
