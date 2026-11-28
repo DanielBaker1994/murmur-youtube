@@ -19,31 +19,49 @@ actor AppleSpeechEngine: TranscriptionEngine {
     /// Text the engine has committed. Volatile results are appended on top for display
     /// but discarded as soon as a final result covering the same range arrives.
     private var finalizedText = ""
+    /// The latest volatile text not yet covered by a final result.
+    ///
+    /// Kept rather than only displayed: if finalization times out and the analyzer is
+    /// cancelled, this is the only record of the last words spoken, and dropping it is
+    /// one of the ways the end of a sentence used to go missing.
+    private var volatileTail = ""
+
+    /// Set by `prepare()`. Preparation is idempotent, so `start()` can always call it.
+    private var isPrepared = false
+    /// Set by `start()`. `finish()` on an engine that was prepared but never started must
+    /// not try to finalize an analyzer that has no input sequence.
+    private var isStarted = false
+    private var resolvedLocale: Locale?
+    private var audioFormat: AVAudioFormat?
+    /// The bias phrases the analyzer was last given, so `start()` can tell whether the
+    /// dictionary changed while this engine sat warm.
+    private var contextPhrases: [String] = []
 
     init(locale: Locale = Locale.current) {
         self.locale = locale
     }
 
     func preferredInputFormat() async -> AVAudioFormat? {
+        if let audioFormat { return audioFormat }
         let module = transcriber ?? Self.makeTranscriber(locale: locale)
         return await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
     }
 
-    func start() async throws -> AsyncThrowingStream<TranscriptionChunk, Error> {
+    func prepare() async throws {
+        guard !isPrepared else { return }
+
         guard SpeechTranscriber.isAvailable else {
             throw TranscriptionError.localeUnsupported(locale)
         }
 
         let resolvedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
             ?? Locale(identifier: "en-US")
+        self.resolvedLocale = resolvedLocale
 
         let transcriber = Self.makeTranscriber(locale: resolvedLocale)
         self.transcriber = transcriber
 
         try await Self.ensureModelInstalled(for: transcriber)
-
-        let (inputStream, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
-        self.inputContinuation = inputContinuation
 
         // Bias the recognizer toward the dictionary's words before it hears anything. This
         // is a nudge, not a guarantee — `DictionaryCorrector` is the pass that actually
@@ -58,11 +76,29 @@ actor AppleSpeechEngine: TranscriptionEngine {
         // instead. It must be set before any audio arrives to affect recognition.
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
-        if let context = await Self.context() {
-            try? await analyzer.setContext(context)
-        }
+        await applyContext(to: analyzer)
+
+        // Negotiate the format and load the model now, while nobody is waiting on it.
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        audioFormat = format
+        try await analyzer.prepareToAnalyze(in: format)
+
+        isPrepared = true
+        Log.speech.info("SpeechAnalyzer prepared for \(resolvedLocale.identifier)")
+    }
+
+    func start() async throws -> AsyncThrowingStream<TranscriptionChunk, Error> {
+        try await prepare()
+        guard let analyzer, let transcriber else { throw TranscriptionError.notRunning }
+
+        // The dictionary may have changed while this engine sat warm.
+        await applyContext(to: analyzer)
+
+        let (inputStream, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
+        self.inputContinuation = inputContinuation
 
         finalizedText = ""
+        volatileTail = ""
 
         let (chunks, chunkContinuation) = AsyncThrowingStream<TranscriptionChunk, Error>.makeStream()
         self.chunkContinuation = chunkContinuation
@@ -75,7 +111,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
                     let snapshot = await self.absorb(result)
                     chunkContinuation.yield(TranscriptionChunk(text: snapshot, isFinal: false))
                 }
-                let final = await self?.finalizedText ?? ""
+                let final = await self?.bestTranscript ?? ""
                 chunkContinuation.yield(TranscriptionChunk(text: final, isFinal: true))
                 chunkContinuation.finish()
             } catch {
@@ -85,7 +121,8 @@ actor AppleSpeechEngine: TranscriptionEngine {
         }
 
         try await analyzer.start(inputSequence: inputStream)
-        Log.speech.info("SpeechAnalyzer started for \(resolvedLocale.identifier)")
+        isStarted = true
+        Log.speech.info("SpeechAnalyzer started for \(self.resolvedLocale?.identifier ?? "?")")
 
         return chunks
     }
@@ -98,17 +135,51 @@ actor AppleSpeechEngine: TranscriptionEngine {
         inputContinuation?.finish()
         inputContinuation = nil
 
+        // Warm but never started: there is no input sequence to finalize, and asking the
+        // analyzer to finish through one is the kind of call that wedges.
+        guard isStarted else {
+            if let analyzer {
+                Task.detached { await analyzer.cancelAndFinishNow() }
+            }
+            chunkContinuation?.finish()
+            chunkContinuation = nil
+            analyzer = nil
+            transcriber = nil
+            isPrepared = false
+            return
+        }
+
         if let analyzer {
             // `finalizeAndFinishThroughEndOfInput` does not return when the analyzer has
             // heard almost nothing: a 40 ms utterance wedges it indefinitely, which hangs
             // the controller's finish pass and leaves the HUD up with the hotkey deaf.
             // Give it a deadline rather than trusting it.
-            let settled = await Self.settle(analyzer, within: .seconds(5))
-            if !settled {
+            let settled = await Self.race(within: .seconds(5)) {
+                do {
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                } catch {
+                    Log.speech.error("finalize failed: \(error.localizedDescription)")
+                    await analyzer.cancelAndFinishNow()
+                }
+            }
+            if settled, let resultsTask {
+                // Finalizing returns before the transcriber's results stream has necessarily
+                // delivered its last result. Closing the chunk stream below without waiting
+                // would cut off exactly the words that were spoken last.
+                let drained = await Self.race(within: .seconds(1)) { await resultsTask.value }
+                if !drained {
+                    Log.speech.error("results did not drain within 1s of finalizing")
+                    chunkContinuation?.yield(TranscriptionChunk(text: bestTranscript, isFinal: true))
+                }
+            } else if !settled {
                 Log.speech.error("finalize did not return within 5s; cancelling the analyzer")
                 // Deliberately not awaited: if finalization is wedged, the cancel can wedge
                 // on the same analyzer, and this must not cost the caller a second wait.
                 Task.detached { await analyzer.cancelAndFinishNow() }
+
+                // No final result is coming. Hand over the volatile tail rather than let
+                // the last words of the utterance vanish with the cancelled analyzer.
+                chunkContinuation?.yield(TranscriptionChunk(text: bestTranscript, isFinal: true))
             }
         }
 
@@ -119,6 +190,8 @@ actor AppleSpeechEngine: TranscriptionEngine {
         analyzer = nil
         transcriber = nil
         resultsTask = nil
+        isStarted = false
+        isPrepared = false
     }
 
     // MARK: - Result accumulation
@@ -126,32 +199,48 @@ actor AppleSpeechEngine: TranscriptionEngine {
     /// Folds one result into the running transcript and returns the full text to display.
     ///
     /// Final results are committed; a volatile result is shown appended to the committed
-    /// text but never stored, so the next revision replaces it cleanly.
+    /// text and remembered only as the tail, so the next revision replaces it cleanly.
     private func absorb(_ result: SpeechTranscriber.Result) -> String {
         let text = String(result.text.characters)
-        guard result.isFinal else {
-            return (finalizedText + text).trimmingCharacters(in: .whitespaces)
+        if result.isFinal {
+            finalizedText += text
+            volatileTail = ""
+        } else {
+            volatileTail = text
         }
-        finalizedText += text
-        return finalizedText.trimmingCharacters(in: .whitespaces)
+        return bestTranscript
+    }
+
+    /// Everything committed, plus whatever volatile text no final result has covered yet.
+    private var bestTranscript: String {
+        (finalizedText + volatileTail).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Sets the dictionary bias on the analyzer, skipping the call when nothing changed.
+    private func applyContext(to analyzer: SpeechAnalyzer) async {
+        let phrases = await MainActor.run { DictionaryStore.shared.biasPhrases }
+        guard phrases != contextPhrases else { return }
+        contextPhrases = phrases
+        try? await analyzer.setContext(Self.context(for: phrases))
+        if !phrases.isEmpty {
+            Log.speech.info("biasing with \(phrases.count, privacy: .public) dictionary phrase(s)")
+        }
     }
 
     // MARK: - Setup helpers
 
-    /// Races finalization against a deadline. Returns `false` if the deadline won.
+    /// Races `work` against a deadline. Returns `false` if the deadline won.
     ///
     /// Two unstructured tasks rather than a task group on purpose: a group waits for every
-    /// child on scope exit, and the whole problem is that one of these may never return.
-    private static func settle(_ analyzer: SpeechAnalyzer, within deadline: Duration) async -> Bool {
+    /// child on scope exit, and the whole problem is that the work may never return.
+    private static func race(
+        within deadline: Duration,
+        _ work: @escaping @Sendable () async -> Void
+    ) async -> Bool {
         let gate = Gate()
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             Task {
-                do {
-                    try await analyzer.finalizeAndFinishThroughEndOfInput()
-                } catch {
-                    Log.speech.error("finalize failed: \(error.localizedDescription)")
-                    await analyzer.cancelAndFinishNow()
-                }
+                await work()
                 if gate.fire() { continuation.resume(returning: true) }
             }
             Task {
@@ -163,21 +252,14 @@ actor AppleSpeechEngine: TranscriptionEngine {
 
     /// The dictionary's words, handed to the analyzer as contextual strings.
     ///
-    /// Reads the store on the main actor because that's where it lives; the resulting array
-    /// of strings is plain value data and crosses back safely.
-    /// - Returns: nil when the dictionary is empty, so an empty context is never set for
-    ///   nothing.
-    ///
-    /// Hops to the main actor rather than asserting it. The store is main-actor isolated and
-    /// this runs on the engine's own executor — `MainActor.assumeIsolated` here doesn't check
-    /// that claim, it asserts it, and takes the whole process down when it's false.
-    private static func context() async -> AnalysisContext? {
-        let phrases = await MainActor.run { DictionaryStore.shared.biasPhrases }
-        guard !phrases.isEmpty else { return nil }
-
+    /// The caller reads the store with `await MainActor.run`, not `MainActor.assumeIsolated`:
+    /// the store is main-actor isolated and this runs on the engine's own executor, and
+    /// `assumeIsolated` doesn't check that claim, it asserts it — taking the process down.
+    /// An empty list yields an empty context, which is what clears a bias that was set
+    /// before the dictionary was emptied.
+    private static func context(for phrases: [String]) -> AnalysisContext {
         let context = AnalysisContext()
         context.contextualStrings[.general] = phrases
-        Log.speech.info("biasing with \(phrases.count, privacy: .public) dictionary phrase(s)")
         return context
     }
 

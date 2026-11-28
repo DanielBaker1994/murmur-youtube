@@ -60,24 +60,62 @@ final class DictationController {
             : RuleBasedFormatter()
     }
 
-    private var engine: (any TranscriptionEngine)?
-    private var consumeTask: Task<Void, Never>?
-    /// Returns the ordered recording when compare mode is on, empty otherwise.
-    private var feedTask: Task<[AudioChunk], Never>?
-    private var audioContinuation: AsyncStream<AudioChunk>.Continuation?
-
-    /// Identifies the utterance currently in flight.
+    /// Everything one hold of the key owns: its audio stream, its engine and its tasks.
     ///
-    /// Every async step captures this value and re-checks it after each `await`. Tapping the
-    /// key repeatedly used to interleave two utterances: a release flipped the state back to
-    /// `.idle` while the previous start was still awaiting the microphone, the next press
-    /// began a fresh utterance, and the older start then resumed and overwrote the newer
-    /// one's engine, capture and audio continuation. The orphaned stream never finished, so
-    /// the finish pass waited on it forever — a stuck HUD and a hotkey that ignores you.
-    private var session = 0
-    private var startTask: Task<Void, Never>?
+    /// Each async step holds on to its own `Utterance` and checks `utterance === mine` after
+    /// every `await`. Tapping the key repeatedly used to interleave two utterances through
+    /// shared fields: an older start resumed and overwrote the newer one's engine and
+    /// continuation, the orphaned stream never finished, and the finish pass waited on it
+    /// forever. With one object per hold there is nothing shared to overwrite.
+    ///
+    /// Only a cancel, a failure or a newer press makes an utterance stale. **Releasing the
+    /// key does not.** An earlier version bumped a session counter on release, and the
+    /// consumer then discarded every transcript update that arrived after it — the words
+    /// still being recognised — so the end of each sentence went missing.
+    @MainActor
+    private final class Utterance {
+        let audio: AsyncStream<AudioChunk>
+        let audioContinuation: AsyncStream<AudioChunk>.Continuation
+        var captureStarted = false
+        var engine: (any TranscriptionEngine)?
+        /// Resolves `true` once the engine is attached and draining `audio`.
+        var startTask: Task<Bool, Never>?
+        /// Returns the ordered recording when compare mode is on, empty otherwise.
+        var feedTask: Task<[AudioChunk], Never>?
+        /// Returns the last transcript the engine emitted.
+        var consumeTask: Task<String, Never>?
+        /// The cleanup pass chosen at key-down, already warming. `nil` when cleanup is off.
+        var formatter: (any TextFormatter)?
+
+        init() {
+            // Unbounded on purpose. The microphone starts on key-down, before the engine
+            // is attached, so this stream is the pre-roll: everything said while the engine
+            // comes up waits here. `.bufferingNewest` would quietly drop the *oldest* audio,
+            // i.e. the first words.
+            (audio, audioContinuation) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .unbounded)
+        }
+    }
+
+    private var utterance: Utterance?
     /// Backstop only: drops back to idle if a finish pass never returns.
     private var finishWatchdog: Task<Void, Never>?
+
+    /// An engine prepared while idle, so key-down only has to attach to it.
+    private var warmEngine: Task<(any TranscriptionEngine)?, Never>?
+    /// Negotiated once, ahead of time, so the microphone can open on key-down without
+    /// first waiting for the speech framework.
+    ///
+    /// Always Apple's format, in both modes. SpeechAnalyzer enforces 16-bit integer samples
+    /// as a hard precondition — feeding it float32 kills the process — while Parakeet's
+    /// `feed` converts whatever it gets. So the strict engine picks, the tolerant one adapts,
+    /// and compare mode can replay identical buffers into both.
+    private var inputFormat: AVAudioFormat?
+
+    /// How long capture keeps running after the key comes up.
+    ///
+    /// People let go a beat before the last word is out, and the tap delivers in ~43 ms
+    /// blocks, so the final partial block is otherwise lost too.
+    private static let releaseHangover: Duration = .milliseconds(300)
 
     /// Timestamps for the dashboard: when the key went down, and when it came up.
     private var holdStarted: Date?
@@ -104,6 +142,7 @@ final class DictationController {
         hotkey.key = Settings.shared.pushToTalkKey
         hotkey.onPress = { [weak self] in self?.beginDictation() }
         hotkey.onRelease = { [weak self] in self?.endDictation() }
+        warmUp()
         return hotkey.start()
     }
 
@@ -139,151 +178,203 @@ final class DictationController {
         endDictation()
     }
 
+    // MARK: - Warm-up
+
+    /// Prepares the next utterance's engine and audio format while nobody is waiting.
+    ///
+    /// Called at launch and whenever a dictation settles. All of this used to run between
+    /// key-down and the microphone opening, and speech in that gap was not delayed but lost:
+    /// the transcript simply started mid-sentence, and a short hold produced nothing.
+    private func warmUp() {
+        guard warmEngine == nil else { return }
+        let engine = makeEngine()
+        warmEngine = Task { @MainActor in
+            if self.inputFormat == nil {
+                self.inputFormat = await AppleSpeechEngine().preferredInputFormat()
+            }
+            do {
+                try await engine.prepare()
+                return engine
+            } catch {
+                Log.speech.error("engine warm-up failed: \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
+    /// The warm engine, waiting for it if it's still preparing, or a fresh one if warm-up
+    /// failed. A fresh engine prepares inside its own `start()`.
+    private func takeEngine() async -> any TranscriptionEngine {
+        let warming = warmEngine
+        warmEngine = nil
+        if let engine = await warming?.value { return engine }
+        return makeEngine()
+    }
+
     // MARK: - Dictation
 
     private func beginDictation() {
         guard case .idle = state else { return }
 
-        // A new utterance. Any start still awaiting the microphone or the model belongs to
-        // an older session and will stand down at its next check.
-        session &+= 1
-        let current = session
-        startTask?.cancel()
+        // A new utterance. Anything still running for an older one stands down at its next
+        // check, because it no longer owns `utterance`.
+        let mine = Utterance()
+        utterance = mine
         capture.resetBufferCount()
 
         state = .starting
         transcript = ""
         holdStarted = Date()
+        releasedAt = nil
         isComparing = Settings.shared.compareMode
         recorded.removeAll(keepingCapacity: true)
         engineName = isComparing ? "Comparing…" : Settings.shared.engine.displayName
 
-        startTask = Task { @MainActor in
-            guard await Permissions.requestMicrophone() else {
-                guard current == self.session else { return }
-                self.fail("Microphone access is off. Enable it in System Settings ▸ Privacy & Security ▸ Microphone.")
+        // The cleanup mode is fixed for the whole hold, and its model starts loading now,
+        // while the person talks. Smart cleanup used to build its language-model session
+        // only after release, which put the model's load time into the wait for the text.
+        // Compare mode never types anything, so it never cleans anything either.
+        if Settings.shared.cleanupEnabled, !isComparing {
+            let formatter = activeFormatter
+            formatter.prewarm()
+            mine.formatter = formatter
+        }
+
+        // Microphone first, engine second. When the grant and the format are already known —
+        // every press after the first — capture opens right here, synchronously, and the
+        // engine catches up from the pre-roll in `mine.audio`.
+        if Permissions.hasMicrophone, let inputFormat {
+            do {
+                try startCapture(for: mine, format: inputFormat)
+            } catch {
+                fail(error.localizedDescription)
                 return
             }
+        }
 
-            let engine = makeEngine()
-            do {
-                let chunks = try await engine.start()
+        mine.startTask = Task { @MainActor in await self.attachEngine(to: mine) }
+    }
 
-                // Compare mode captures in *Apple's* format, not a format of our choosing.
-                //
-                // SpeechAnalyzer enforces `Audio sample data must be 16-bit signed integers`
-                // as a hard precondition — feeding it float32 doesn't fail gracefully, it
-                // kills the process. Parakeet is the flexible one (its `feed` converts
-                // int16/int32/float32), so the strict engine picks the format and the
-                // tolerant engine adapts. Both still replay the identical buffers.
-                let formatOwner: any TranscriptionEngine = isComparing ? AppleSpeechEngine() : engine
-                guard let format = await formatOwner.preferredInputFormat() else {
-                    throw TranscriptionError.noAudioFormat
-                }
-
-                // Both awaits above are long. The key may already be up, or a newer press
-                // may own the controller by now — in which case this engine must never be
-                // committed into shared state, or the newer session's teardown will wait on
-                // a stream nobody will ever finish.
-                guard current == self.session else {
-                    await engine.finish()
-                    return
-                }
-
-                // Audio must reach the engine in capture order. A stream plus a single
-                // draining task guarantees that; spawning a Task per buffer would not.
-                let (audioStream, audioContinuation) = AsyncStream<AudioChunk>.makeStream(
-                    bufferingPolicy: .bufferingNewest(64)
-                )
-                self.audioContinuation = audioContinuation
-
-                // The recording is accumulated *inside* the ordered drain, not by spawning
-                // a task per buffer. Unstructured tasks have no ordering guarantee, so
-                // collecting them separately could assemble the replay audio out of order
-                // and silently produce word-salad from the comparison.
-                let comparing = isComparing
-                let feeding = Task.detached(priority: .userInitiated) {
-                    var recording: [AudioChunk] = []
-                    for await chunk in audioStream {
-                        if comparing { recording.append(chunk) }
-                        await engine.feed(chunk)
-                    }
-                    return recording
-                }
-
-                self.engine = engine
-                self.feedTask = feeding
-
-                do {
-                    try capture.start(
-                        outputFormat: format,
-                        onBuffer: { chunk in
-                            audioContinuation.yield(chunk)
-                        },
-                        onLevel: { [weak self] level in
-                            Task { @MainActor in self?.updateLevel(level) }
-                        }
-                    )
-                } catch {
-                    // Undo the commit above before the outer catch files the error.
-                    capture.stop()
-                    audioContinuation.finish()
-                    feeding.cancel()
-                    self.audioContinuation = nil
-                    self.feedTask = nil
-                    self.engine = nil
-                    await engine.finish()
-                    throw error
-                }
-
-                self.state = .listening
-                if Settings.shared.soundEnabled { NSSound(named: "Tink")?.play() }
-
-                self.consumeTask = Task { @MainActor in
-                    do {
-                        for try await chunk in chunks {
-                            guard current == self.session else { return }
-                            self.transcript = chunk.text
-                        }
-                    } catch {
-                        guard current == self.session else { return }
-                        self.fail(error.localizedDescription)
-                    }
-                }
-            } catch {
-                guard current == self.session else {
-                    await engine.finish()
-                    return
-                }
-                self.fail(error.localizedDescription)
+    private func startCapture(for mine: Utterance, format: AVAudioFormat) throws {
+        let continuation = mine.audioContinuation
+        try capture.start(
+            outputFormat: format,
+            onBuffer: { chunk in continuation.yield(chunk) },
+            onLevel: { [weak self] level in
+                Task { @MainActor in self?.updateLevel(level) }
             }
+        )
+        mine.captureStarted = true
+
+        // The microphone is live, so as far as the person is concerned we're listening —
+        // whether or not the engine has attached yet.
+        if case .starting = state {
+            state = .listening
+            if Settings.shared.soundEnabled { NSSound(named: "Tink")?.play() }
+        }
+    }
+
+    /// Brings the engine up behind an already-open microphone and starts draining the
+    /// pre-roll into it.
+    ///
+    /// - Returns: `true` once the engine owns the audio stream. `false` if this utterance
+    ///   was cancelled or failed, in which case whoever made it stale has cleaned up.
+    private func attachEngine(to mine: Utterance) async -> Bool {
+        // First press after launch, or the microphone grant is undecided: open it here.
+        if !mine.captureStarted {
+            guard await Permissions.requestMicrophone() else {
+                if utterance === mine {
+                    fail("Microphone access is off. Enable it in System Settings ▸ Privacy & Security ▸ Microphone.")
+                }
+                return false
+            }
+            if inputFormat == nil {
+                inputFormat = await AppleSpeechEngine().preferredInputFormat()
+            }
+            guard utterance === mine else { return false }
+            guard let inputFormat else {
+                fail(TranscriptionError.noAudioFormat.localizedDescription)
+                return false
+            }
+            do {
+                try startCapture(for: mine, format: inputFormat)
+            } catch {
+                fail(error.localizedDescription)
+                return false
+            }
+        }
+
+        // Checked before taking the warm engine, so a flick that was cancelled before this
+        // task even ran doesn't spend it — the next press would then start cold.
+        guard utterance === mine else { return false }
+
+        let engine = await takeEngine()
+        do {
+            let chunks = try await engine.start()
+
+            // Release does not make this stale — the audio is safe in the pre-roll and the
+            // finish pass is waiting on this task. Only a cancel or a newer press does.
+            guard utterance === mine else {
+                await engine.finish()
+                return false
+            }
+            mine.engine = engine
+
+            // Audio must reach the engine in capture order. A stream plus a single draining
+            // task guarantees that; spawning a Task per buffer would not. The recording is
+            // accumulated inside the same ordered drain for the same reason — unstructured
+            // tasks could assemble the replay out of order and produce word-salad.
+            let audio = mine.audio
+            let comparing = isComparing
+            mine.feedTask = Task.detached(priority: .userInitiated) {
+                var recording: [AudioChunk] = []
+                for await chunk in audio {
+                    if comparing { recording.append(chunk) }
+                    await engine.feed(chunk)
+                }
+                return recording
+            }
+
+            // Returns the last snapshot as well as showing each one. The finish pass types
+            // this task's result, not whatever `transcript` held at release, so the engine's
+            // final pass over the last words — which lands after release — is kept.
+            mine.consumeTask = Task { @MainActor in
+                var latest = ""
+                do {
+                    for try await chunk in chunks {
+                        latest = chunk.text
+                        if self.utterance === mine { self.transcript = chunk.text }
+                    }
+                } catch {
+                    if self.utterance === mine { self.fail(error.localizedDescription) }
+                }
+                return latest
+            }
+            return true
+        } catch {
+            if utterance === mine { fail(error.localizedDescription) }
+            await engine.finish()
+            return false
         }
     }
 
     private func endDictation() {
         // `.finishing` is "active", so without this a second press during processing would
-        // run the whole tail again — re-reading `transcript` before the first pass cleared
-        // it and pasting the same utterance twice. The window is wide: Parakeet transcribes
-        // inside `finish()`, and smart cleanup adds up to 4s on top.
-        guard state.isActive, state != .finishing else { return }
+        // run the whole tail again and paste the same utterance twice. The window is wide:
+        // the hang-over, the engine's final pass and smart cleanup's up-to-4s all sit in it.
+        guard state.isActive, state != .finishing, let mine = utterance else { return }
 
-        // A flick of the key, or a release before the tap delivered anything. There is
-        // nothing to transcribe, and finalizing an analyzer that has heard almost nothing
-        // is the exact case that wedges — drop it instead of paying for the finish pass.
-        // Two buffers is ~85ms at 48kHz: shorter than any word worth transcribing.
+        // A flick of the key. There is nothing to transcribe, and finalizing an analyzer
+        // that has heard almost nothing is the exact case that wedges — drop it instead.
+        // Two buffers is ~85ms at 48kHz: shorter than any word worth transcribing. The mic
+        // opens on key-down, so this measures the hold, not how long the engine took to
+        // come up — a release before the engine is ready no longer throws the audio away.
         guard capture.bufferCount >= 2 else {
             cancelDictation()
             return
         }
 
         state = .finishing
-        // A start still awaiting the microphone or the model is now stale. It must not
-        // commit an engine or a continuation into this teardown.
-        session &+= 1
-        let current = session
-        startTask?.cancel()
-        startTask = nil
-        capture.stop()
         level = 0
         releasedAt = Date()
 
@@ -291,56 +382,58 @@ final class DictationController {
         // HUD must not stay up with the hotkey deaf to further presses.
         let deadline = isComparing ? 30.0 : 15.0
         finishWatchdog?.cancel()
-        finishWatchdog = Task { @MainActor [weak self] in
+        let watchdog = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(deadline))
             guard !Task.isCancelled, let self,
-                  current == self.session,
+                  self.utterance === mine,
                   case .finishing = self.state
             else { return }
             Log.app.error("dictation finish exceeded \(Int(deadline), privacy: .public)s; dropping back to idle")
             self.cancelDictation()
         }
+        finishWatchdog = watchdog
 
         Task { @MainActor in
-            // Take local ownership of this utterance's pieces before the first await, so a
-            // later press can never have its own engine or stream finished by this pass.
-            let continuation = audioContinuation
-            audioContinuation = nil
-            continuation?.finish()
+            defer { watchdog.cancel() }
 
-            let feeding = feedTask
-            feedTask = nil
-            let finishingEngine = engine
-            engine = nil
-            let consumption = consumeTask
-            consumeTask = nil
-            let watchdog = finishWatchdog
-            defer { watchdog?.cancel() }
+            // Keep listening a moment past the release: people let go a beat before the
+            // last word is out. Then flush the resampler so its final samples arrive too.
+            try? await Task.sleep(for: Self.releaseHangover)
+            guard utterance === mine else { return }
+            capture.stop(flush: true)
+            mine.audioContinuation.finish()
+
+            // If the key came up before the engine attached, wait for it. Everything said
+            // so far is in the pre-roll and will be drained into it.
+            guard await mine.startTask?.value == true, utterance === mine else { return }
 
             // Drain every captured buffer into the engine before asking it to finalize,
-            // or the tail of the utterance gets dropped.
-            recorded = await feeding?.value ?? []
-            await finishingEngine?.finish()
-            await consumption?.value
+            // then wait for its last snapshot.
+            recorded = await mine.feedTask?.value ?? []
+            await mine.engine?.finish()
+            let raw = await mine.consumeTask?.value ?? ""
 
-            // The watchdog fired, or a new utterance has started: this run is abandoned.
-            guard current == self.session else { return }
+            // The watchdog fired, or the controller was deactivated: this run is abandoned.
+            guard utterance === mine else { return }
 
             if isComparing {
                 await runComparison()
+                settle(mine)
                 return
             }
 
-            let raw = transcript
             guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                state = .idle
-                transcript = ""
+                settle(mine)
                 return
             }
+            transcript = raw
 
-            let cleaned = Settings.shared.cleanupEnabled
-                ? await activeFormatter.format(raw)
-                : raw
+            let cleaned = if let formatter = mine.formatter {
+                await formatter.format(raw)
+            } else {
+                raw
+            }
+            guard utterance === mine else { return }
 
             // The dictionary runs last, and runs regardless of the cleanup setting. Biasing
             // only raises the odds of the right word; this is the pass that guarantees it,
@@ -354,32 +447,44 @@ final class DictationController {
             TextInjector.insert(output)
             if Settings.shared.soundEnabled { NSSound(named: "Pop")?.play() }
 
-            state = .idle
-            transcript = ""
+            settle(mine)
         }
     }
 
+    /// Returns to idle after a completed utterance and starts warming the next engine.
+    private func settle(_ mine: Utterance) {
+        guard utterance === mine else { return }
+        utterance = nil
+        finishWatchdog = nil
+        state = .idle
+        transcript = ""
+        warmUp()
+    }
+
     private func cancelDictation() {
-        session &+= 1
-        startTask?.cancel()
-        startTask = nil
+        let mine = utterance
+        utterance = nil
         finishWatchdog?.cancel()
         finishWatchdog = nil
         capture.stop()
-        audioContinuation?.finish()
-        audioContinuation = nil
-        feedTask?.cancel()
-        feedTask = nil
-        consumeTask?.cancel()
-        consumeTask = nil
-
-        let engine = self.engine
-        self.engine = nil
-        Task { await engine?.finish() }
+        if let mine { tearDown(mine) }
 
         state = .idle
         transcript = ""
         level = 0
+        warmUp()
+    }
+
+    /// Stops everything an abandoned utterance owns. Its engine is finished off the main
+    /// actor so a wedged analyzer can't hold up the caller.
+    private func tearDown(_ mine: Utterance) {
+        mine.startTask?.cancel()
+        mine.audioContinuation.finish()
+        mine.feedTask?.cancel()
+        mine.consumeTask?.cancel()
+        let engine = mine.engine
+        mine.engine = nil
+        Task { await engine?.finish() }
     }
 
     // MARK: - Helpers
@@ -489,21 +594,22 @@ final class DictationController {
 
     /// Light smoothing so the waveform glides instead of strobing at buffer rate.
     private func updateLevel(_ new: Float) {
+        // Capture runs on through the release hang-over; the meter shouldn't.
+        guard case .listening = state else { return }
         level += (new - level) * 0.35
     }
 
     private func fail(_ message: String) {
         Log.app.error("\(message)")
+        let mine = utterance
+        utterance = nil
+        finishWatchdog?.cancel()
+        finishWatchdog = nil
         capture.stop()
-        audioContinuation?.finish()
-        audioContinuation = nil
-        feedTask?.cancel()
-        feedTask = nil
-        engine = nil
-        consumeTask?.cancel()
-        consumeTask = nil
+        if let mine { tearDown(mine) }
         state = .error(message)
         level = 0
+        warmUp()
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))

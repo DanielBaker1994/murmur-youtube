@@ -3,10 +3,13 @@ import Foundation
 
 /// Microphone capture with on-the-fly conversion to whatever format the speech engine wants.
 ///
-/// The tap runs on a real-time audio thread, so everything it touches lives behind
-/// `nonisolated(unsafe)` and is only ever mutated from that one thread.
+/// The tap runs on a real-time audio thread. The converter, format and callbacks it uses are
+/// also touched by `start()` and `stop()` on the main actor, so both sides take `lock`.
+/// Contention is limited to the instant of starting or stopping; the tap otherwise takes an
+/// uncontended lock once per ~43 ms buffer.
 final class AudioCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
+    private let lock = NSLock()
     private nonisolated(unsafe) var converter: AVAudioConverter?
     private nonisolated(unsafe) var outputFormat: AVAudioFormat?
     private var isRunning = false
@@ -34,17 +37,18 @@ final class AudioCapture: @unchecked Sendable {
     ) throws {
         guard !isRunning else { return }
 
-        self.onBuffer = onBuffer
-        self.onLevel = onLevel
-        self.outputFormat = outputFormat
-        deliveredBuffers = 0
-
         let input = engine.inputNode
         let nativeFormat = input.outputFormat(forBus: 0)
 
-        converter = nativeFormat == outputFormat
-            ? nil
-            : AVAudioConverter(from: nativeFormat, to: outputFormat)
+        lock.withLock {
+            self.onBuffer = onBuffer
+            self.onLevel = onLevel
+            self.outputFormat = outputFormat
+            deliveredBuffers = 0
+            converter = nativeFormat == outputFormat
+                ? nil
+                : AVAudioConverter(from: nativeFormat, to: outputFormat)
+        }
 
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 2048, format: nativeFormat) { [weak self] buffer, _ in
@@ -52,25 +56,70 @@ final class AudioCapture: @unchecked Sendable {
         }
 
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            // `isRunning` is still false, so `stop()` would not clean this up.
+            input.removeTap(onBus: 0)
+            throw error
+        }
         isRunning = true
         Log.audio.info("capture started — native \(nativeFormat.sampleRate)Hz → engine \(outputFormat.sampleRate)Hz")
     }
 
-    func stop() {
+    /// Stops capture.
+    ///
+    /// - Parameter flush: drain the sample-rate converter and deliver what it was holding
+    ///   through `onBuffer` before returning. A resampler keeps a few milliseconds of audio
+    ///   in its filter history; without the flush, those are the last sounds of the
+    ///   utterance and they never reach the engine. Pass `false` when the audio is being
+    ///   discarded anyway.
+    func stop(flush: Bool = false) {
         guard isRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
-        converter = nil
-        onBuffer = nil
-        onLevel = nil
+
+        let (converter, outputFormat, onBuffer) = lock.withLock {
+            defer {
+                self.converter = nil
+                self.outputFormat = nil
+                self.onBuffer = nil
+                self.onLevel = nil
+            }
+            return (self.converter, self.outputFormat, self.onBuffer)
+        }
+
+        if flush, let converter, let outputFormat, let onBuffer,
+           let tail = Self.drain(converter, into: outputFormat) {
+            onBuffer(AudioChunk(buffer: tail))
+        }
         Log.audio.info("capture stopped")
+    }
+
+    /// Signals end of stream to `converter` and returns whatever it still held, if any.
+    private static func drain(_ converter: AVAudioConverter, into format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        // Generous: a resampler's history is tens of frames, not thousands.
+        guard let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { return nil }
+        var error: NSError?
+        let status = converter.convert(to: tail, error: &error) { _, outStatus in
+            outStatus.pointee = .endOfStream
+            return nil
+        }
+        if let error {
+            Log.audio.error("converter flush failed: \(error.localizedDescription)")
+            return nil
+        }
+        guard status != .error, tail.frameLength > 0 else { return nil }
+        return tail
     }
 
     // MARK: - Audio thread
 
     private func handle(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+
         deliveredBuffers &+= 1
         onLevel?(Self.rms(of: buffer))
 

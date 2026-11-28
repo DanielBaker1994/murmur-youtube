@@ -8,6 +8,14 @@ import Foundation
 /// is the point of keeping this behind a protocol.
 protocol TextFormatter: Sendable {
     func format(_ raw: String) async -> String
+
+    /// Called on key-down, while the person is still speaking, so any model this formatter
+    /// needs is loaded by the time `format` runs after release.
+    func prewarm()
+}
+
+extension TextFormatter {
+    func prewarm() {}
 }
 
 /// Deterministic, zero-latency cleanup. Good enough to be useful on its own and always

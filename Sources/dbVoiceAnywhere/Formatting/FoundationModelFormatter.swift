@@ -20,6 +20,20 @@ struct FoundationModelFormatter: TextFormatter {
     /// Past this, taking the raw text beats making the user wait.
     private let timeout: Duration = .seconds(4)
 
+    /// One session per formatter, and one formatter per utterance.
+    ///
+    /// Created up front so `prewarm()` can load the model while the person is still
+    /// talking; building the session only after release put the model's load time in the
+    /// wait before the text appeared. Never reused across utterances — a session keeps its
+    /// transcript, and earlier dictation must not become context for later cleanup.
+    private let session: LanguageModelSession? = Self.isAvailable
+        ? LanguageModelSession(instructions: Self.instructions)
+        : nil
+
+    func prewarm() {
+        session?.prewarm()
+    }
+
     static var isAvailable: Bool {
         SystemLanguageModel.default.availability == .available
     }
@@ -44,14 +58,14 @@ struct FoundationModelFormatter: TextFormatter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
 
-        guard Self.isAvailable else {
+        guard let session, Self.isAvailable else {
             Log.speech.info("Foundation model unavailable — using rule-based cleanup")
             return await fallback.format(trimmed)
         }
 
         do {
             let cleaned = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await Self.clean(trimmed) }
+                group.addTask { try await Self.clean(trimmed, in: session) }
                 group.addTask {
                     try await Task.sleep(for: timeout)
                     throw CleanupError.timedOut
@@ -96,8 +110,21 @@ struct FoundationModelFormatter: TextFormatter {
         }
     }
 
-    private static func clean(_ text: String) async throws -> String {
-        let session = LanguageModelSession(instructions: """
+    private static func clean(_ text: String, in session: LanguageModelSession) async throws -> String {
+        let response = try await session.respond(
+            to: "Clean up this transcript:\n\n\(text)",
+            options: GenerationOptions(
+                // Near-deterministic: this is a formatting pass, not a creative one.
+                temperature: 0.1,
+                // Cleanup should never be much longer than the input; this bounds a runaway.
+                maximumResponseTokens: 1_200
+            )
+        )
+
+        return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let instructions = """
             You clean up raw speech-to-text transcripts. You are a text processor, not an \
             assistant.
 
@@ -112,20 +139,7 @@ struct FoundationModelFormatter: TextFormatter {
             becomes "Send it Wednesday."
             - Preserve the speaker's wording, tone, and meaning. Do not summarize, expand, \
             translate, or improve the writing.
-            """)
-
-        let response = try await session.respond(
-            to: "Clean up this transcript:\n\n\(text)",
-            options: GenerationOptions(
-                // Near-deterministic: this is a formatting pass, not a creative one.
-                temperature: 0.1,
-                // Cleanup should never be much longer than the input; this bounds a runaway.
-                maximumResponseTokens: 1_200
-            )
-        )
-
-        return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+            """
 
     /// Rejects output that isn't recognizably a cleaned version of the input.
     ///

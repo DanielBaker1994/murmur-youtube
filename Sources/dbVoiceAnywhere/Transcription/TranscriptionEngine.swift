@@ -30,7 +30,15 @@ protocol TranscriptionEngine: Actor {
     /// Audio format the engine wants buffers delivered in. `AudioCapture` converts to it.
     func preferredInputFormat() async -> AVAudioFormat?
 
-    /// Prepare models and open a session. Emits snapshots until `finish()` is called.
+    /// Do every slow, audio-independent step ahead of time — model checks, building the
+    /// analyzer, loading it — so a later `start()` only has to attach to it.
+    ///
+    /// The controller calls this while idle. Pressing the key and then paying for all of
+    /// this is exactly what used to swallow the first words of every utterance.
+    func prepare() async throws
+
+    /// Open a session, preparing first if `prepare()` hasn't run. Emits snapshots until
+    /// `finish()` is called.
     func start() async throws -> AsyncThrowingStream<TranscriptionChunk, Error>
 
     /// Feed one buffer of captured microphone audio, already in `preferredInputFormat()`.
@@ -38,6 +46,11 @@ protocol TranscriptionEngine: Actor {
 
     /// Close the session and flush any pending final results.
     func finish() async
+}
+
+extension TranscriptionEngine {
+    /// Engines with nothing worth doing ahead of time do all their work in `start()`.
+    func prepare() async throws {}
 }
 
 enum TranscriptionError: LocalizedError {
