@@ -10,7 +10,7 @@ struct SettingsWindow: View {
         ZStack {
             DS.Color.chassis.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: DS.Space.wide) {
+            VStack(alignment: .leading, spacing: DS.Space.base) {
                 panel(label: "Push to talk") {
                     HStack(spacing: DS.Space.snug) {
                         ForEach(PushToTalkKey.allCases, id: \.self) { key in
@@ -63,13 +63,15 @@ struct SettingsWindow: View {
                     note("Strips fillers, fixes spacing and punctuation. The dictionary's "
                         + "corrections run either way.")
                 }
-
-                Spacer()
             }
-            .padding(DS.Space.panel)
+            // The same outer margin as the main window, and no fixed height: the window
+            // is exactly as tall as its panels, so there is no empty band under the last.
+            .padding(DS.Space.roomy)
         }
         .dailyPhoto()
-        .frame(width: 520, height: 460)
+        .hiddenTitleBar()
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func panel<Content: View>(

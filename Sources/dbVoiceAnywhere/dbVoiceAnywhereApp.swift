@@ -12,6 +12,8 @@ struct dbVoiceAnywhereApp: App {
             MainWindow(controller: delegate.controller)
         }
         .defaultSize(width: 860, height: 620)
+        // No title bar, Ghostty-style; `hiddenTitleBar()` on the view does the rest.
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         // Launch straight to the menu bar. SwiftUI opens the first `Window` scene by
         // default; without this the front panel appears every time the app starts or
@@ -31,6 +33,7 @@ struct dbVoiceAnywhereApp: App {
         SwiftUI.Settings {
             SettingsWindow(controller: delegate.controller)
         }
+        .windowStyle(.hiddenTitleBar)
 
         // Secondary now: status and the hotkey while you're working in another app.
         MenuBarExtra {
