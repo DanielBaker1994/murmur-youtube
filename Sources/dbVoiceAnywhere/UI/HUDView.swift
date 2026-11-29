@@ -34,8 +34,11 @@ struct HUDView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .frame(width: 340, height: 76)
+        .frame(width: DS.HUD.pillSize.width, height: DS.HUD.pillSize.height)
         .background { backdrop }
+        // The panel is larger than the pill so the shadow can fade to nothing inside it;
+        // this centres the pill in that transparent margin.
+        .frame(width: DS.HUD.panelSize.width, height: DS.HUD.panelSize.height)
     }
 
     /// Material, then the photo, then the hairline bevel.
@@ -61,7 +64,12 @@ struct HUDView: View {
             }
             .clipShape(shape)
             .overlay { shape.strokeBorder(.white.opacity(0.12), lineWidth: 1) }
-            .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+            .shadow(
+                color: DS.Shadow.hud.color,
+                radius: DS.Shadow.hud.radius,
+                x: DS.Shadow.hud.x,
+                y: DS.Shadow.hud.y
+            )
     }
 
     private var isError: Bool {

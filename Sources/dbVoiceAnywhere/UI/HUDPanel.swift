@@ -10,7 +10,9 @@ import SwiftUI
 final class HUDPanel: NSPanel {
     init(controller: DictationController) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 76),
+            // Larger than the pill: the extra is transparent room for its shadow, which a
+            // pill-sized window would clip into a visible rectangle.
+            contentRect: NSRect(origin: .zero, size: DS.HUD.panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -48,7 +50,9 @@ final class HUDPanel: NSPanel {
         setFrameOrigin(
             NSPoint(
                 x: visible.midX - size.width / 2,
-                y: visible.minY + 96
+                // Offset by the shadow margin so the *pill*, not the panel, sits at the
+                // clearance height.
+                y: visible.minY + DS.HUD.dockClearance - DS.Shadow.hud.margin
             )
         )
     }

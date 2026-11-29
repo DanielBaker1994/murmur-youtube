@@ -253,13 +253,37 @@ enum DS {
         static let panel = Spec(color: .black.opacity(0.25), radius: 6, x: 0, y: 2)
         /// The window against the desktop.
         static let window = Spec(color: .black.opacity(0.30), radius: 24, x: 0, y: 8)
+        /// The floating dictation pill against whatever app is underneath.
+        static let hud = Spec(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
 
         struct Spec {
             let color: SwiftUI.Color
             let radius: CGFloat
             let x: CGFloat
             let y: CGFloat
+
+            /// Transparent room a window needs around a shape casting this shadow.
+            ///
+            /// A borderless window clips everything outside its frame. A window sized to
+            /// the shape cuts the shadow off along straight edges, and on a light
+            /// background that cut shows as a faint rectangle around a rounded shape.
+            /// The blur only fades out completely at about twice the radius.
+            var margin: CGFloat { radius * 2 + max(abs(x), abs(y)) }
         }
+    }
+
+    // MARK: - HUD
+
+    enum HUD {
+        /// The pill itself.
+        static let pillSize = CGSize(width: 340, height: 76)
+        /// The panel that hosts it, with room for the shadow to fade out completely.
+        static var panelSize: CGSize {
+            let margin = Shadow.hud.margin
+            return CGSize(width: pillSize.width + margin * 2, height: pillSize.height + margin * 2)
+        }
+        /// Gap between the pill's bottom edge and the top of the Dock.
+        static let dockClearance: CGFloat = 96
     }
 
     // MARK: - Motion
