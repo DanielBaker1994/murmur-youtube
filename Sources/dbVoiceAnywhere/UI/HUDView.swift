@@ -55,7 +55,7 @@ struct HUDView: View {
         return shape
             .fill(.ultraThinMaterial)
             .overlay {
-                if let artwork = HUDArtwork.image {
+                if let artwork = DailyPhoto.image {
                     Image(nsImage: artwork)
                         .resizable()
                         .aspectRatio(contentMode: .fill)

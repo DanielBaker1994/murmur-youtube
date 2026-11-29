@@ -68,6 +68,7 @@ struct SettingsWindow: View {
             }
             .padding(DS.Space.panel)
         }
+        .dailyPhoto()
         .frame(width: 520, height: 460)
     }
 

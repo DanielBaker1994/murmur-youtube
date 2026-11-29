@@ -91,7 +91,7 @@ app: build
 	@if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$(CONTENTS)/Resources/"; fi
 	@# The photo rotation behind the dictation HUD. Optional — the HUD falls back to plain
 	@# material if the folder is absent, so a missing file is not a build failure.
-	@if [ -d Resources/HUDArtwork ]; then cp -R Resources/HUDArtwork "$(CONTENTS)/Resources/"; fi
+	@if [ -d Resources/DailyPhoto ]; then cp -R Resources/DailyPhoto "$(CONTENTS)/Resources/"; fi
 	@printf 'APPL????' > "$(CONTENTS)/PkgInfo"
 	@# Belt and braces: the staging dir isn't synced, but the copied binary can still carry
 	@# xattrs inherited from the synced .build directory.

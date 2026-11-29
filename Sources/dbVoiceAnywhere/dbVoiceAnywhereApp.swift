@@ -38,6 +38,7 @@ struct dbVoiceAnywhereApp: App {
         } label: {
             Image(systemName: delegate.controller.state.isActive ? "waveform.circle.fill" : "waveform")
         }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -130,67 +131,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The menu bar panel.
+///
+/// A window-style `MenuBarExtra` rather than a native menu, so it can carry the daily photo
+/// and the same panels as the rest of the unit — an `NSMenu` can't draw an image behind its
+/// items. Every item the menu had is here, and the shortcuts still work while it's open.
 private struct MenuContent: View {
     @Bindable var controller: DictationController
     @State private var settings = Settings.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        // The only way into the windows now that the app has no Dock icon and starts with
-        // none open.
-        Button("Open dbVoiceAnywhere") {
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        .keyboardShortcut("o")
+        VStack(alignment: .leading, spacing: DS.Space.snug) {
+            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                // The only way into the windows now that the app has no Dock icon and
+                // starts with none open.
+                MenuRow(title: "Open dbVoiceAnywhere", shortcut: "O") {
+                    dismiss()
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut("o")
 
-        Button("Settings…") {
-            openSettings()
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        .keyboardShortcut(",")
-
-        Divider()
-
-        Text("Hold \(settings.pushToTalkKey.displayName) to dictate")
-
-        Divider()
-
-        Picker("Push-to-talk key", selection: Binding(
-            get: { settings.pushToTalkKey },
-            set: { key in
-                settings.pushToTalkKey = key
-                controller.reloadHotkey()
+                MenuRow(title: "Settings…", shortcut: ",") {
+                    dismiss()
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .keyboardShortcut(",")
             }
-        )) {
-            ForEach(PushToTalkKey.allCases, id: \.self) { key in
-                Text(key.displayName).tag(key)
+
+            VStack(alignment: .leading, spacing: DS.Space.snug) {
+                Silkscreen(text: "Hold \(settings.pushToTalkKey.displayName) to dictate")
+
+                Picker(selection: Binding(
+                    get: { settings.pushToTalkKey },
+                    set: { key in
+                        settings.pushToTalkKey = key
+                        controller.reloadHotkey()
+                    }
+                )) {
+                    ForEach(PushToTalkKey.allCases, id: \.self) { key in
+                        Text(key.displayName).tag(key)
+                    }
+                } label: {
+                    Text("Push-to-talk key").font(DS.Font.label).foregroundStyle(DS.Color.ink)
+                }
+                .pickerStyle(.menu)
+
+                switchRow("Clean up text", isOn: $settings.cleanupEnabled)
+
+                if settings.cleanupEnabled {
+                    switchRow("Smart cleanup (on-device AI)", isOn: $settings.smartCleanup)
+                        .disabled(!FoundationModelFormatter.isAvailable)
+                    if let reason = FoundationModelFormatter.unavailableReason {
+                        Text(reason)
+                            .font(DS.Font.caption)
+                            .foregroundStyle(DS.Color.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                switchRow("Sound", isOn: $settings.soundEnabled)
+            }
+            .padding(DS.Space.base)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrushedPanel())
+
+            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                if !Permissions.hasAccessibility {
+                    MenuRow(title: "Grant Accessibility…") { Permissions.openAccessibilitySettings() }
+                }
+                if !Permissions.hasMicrophone {
+                    MenuRow(title: "Grant Microphone…") { Permissions.openMicrophoneSettings() }
+                }
+                MenuRow(title: "Quit dbVoiceAnywhere", shortcut: "Q") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q")
             }
         }
+        .padding(DS.Space.snug)
+        .frame(width: DS.Menu.width)
+        .background(DS.Color.chassis)
+        .dailyPhoto()
+    }
 
-        Toggle("Clean up text", isOn: $settings.cleanupEnabled)
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).font(DS.Font.label).foregroundStyle(DS.Color.ink)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+    }
+}
 
-        if settings.cleanupEnabled {
-            Toggle("Smart cleanup (on-device AI)", isOn: $settings.smartCleanup)
-                .disabled(!FoundationModelFormatter.isAvailable)
-            if let reason = FoundationModelFormatter.unavailableReason {
-                Text(reason).font(.caption)
+/// One clickable line in the menu bar panel, with the hover highlight a menu item has.
+private struct MenuRow: View {
+    let title: String
+    var shortcut: String?
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(DS.Font.body)
+                Spacer()
+                if let shortcut {
+                    Text("⌘\(shortcut)").font(DS.Font.label).foregroundStyle(DS.Color.inkSecondary)
+                }
+            }
+            .foregroundStyle(DS.Color.inkOnDeck)
+            .padding(.horizontal, DS.Space.snug)
+            .padding(.vertical, DS.Space.tight)
+            .contentShape(.rect)
+            .background {
+                if isHovered {
+                    // `well`, not `selection`: rows sit on the chassis, which is dark in both
+                    // appearances, and `selection` is pale on the silver face.
+                    RoundedRectangle(cornerRadius: DS.Radius.control).fill(DS.Color.well)
+                }
             }
         }
-
-        Toggle("Sound", isOn: $settings.soundEnabled)
-
-        Divider()
-
-        if !Permissions.hasAccessibility {
-            Button("Grant Accessibility…") { Permissions.openAccessibilitySettings() }
-        }
-        if !Permissions.hasMicrophone {
-            Button("Grant Microphone…") { Permissions.openMicrophoneSettings() }
-        }
-
-        Button("Quit dbVoiceAnywhere") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

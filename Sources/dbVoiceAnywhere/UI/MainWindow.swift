@@ -43,6 +43,7 @@ struct MainWindow: View {
             }
             .padding(DS.Space.roomy)
         }
+        .dailyPhoto()
         .frame(minWidth: 720, minHeight: 520)
     }
 

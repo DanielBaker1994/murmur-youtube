@@ -143,6 +143,10 @@ enum DS {
         // HUD artwork — the optional photo behind the dictation pill. Deliberately faint:
         // it should read as something seen through smoked acrylic, not as a picture.
         static let artworkOpacity: Double = 0.13
+        /// The same photo laid *over* a window or the menu bar panel. Fainter than the
+        /// HUD's because it sits on top of text rather than behind it; Ghostty's
+        /// equivalent is 0.05. Check both appearances after tuning.
+        static let windowPhotoOpacity: Double = 0.07
 
         // Segmented readout — the tape counter and timings.
         /// Stroke width of a seven-segment bar.
@@ -270,6 +274,13 @@ enum DS {
             /// The blur only fades out completely at about twice the radius.
             var margin: CGFloat { radius * 2 + max(abs(x), abs(y)) }
         }
+    }
+
+    // MARK: - Menu bar
+
+    enum Menu {
+        /// Width of the menu bar panel — about a native menu's.
+        static let width: CGFloat = 280
     }
 
     // MARK: - HUD
