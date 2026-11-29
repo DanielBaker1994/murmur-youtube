@@ -121,7 +121,6 @@ enum RunLog {
         let runs = load()
         try? DashboardHTML.render(
             runs: runs,
-            compareMode: Settings.shared.compareMode,
             key: Settings.shared.pushToTalkKey.displayName
         ).write(to: dashboardURL, atomically: true, encoding: .utf8)
     }
@@ -129,12 +128,6 @@ enum RunLog {
     /// Deletes one run.
     static func delete(_ run: DictationRun) {
         delete(ids: [run.id])
-    }
-
-    /// Deletes every run in a comparison group — the engines all transcribed one utterance,
-    /// so removing that utterance means removing all of its rows.
-    static func deleteGroup(_ group: String) {
-        rewrite(load().filter { $0.group != group })
     }
 
     static func delete(ids: Set<UUID>) {

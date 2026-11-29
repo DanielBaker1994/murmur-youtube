@@ -80,8 +80,7 @@ final class DictationController {
         var engine: (any TranscriptionEngine)?
         /// Resolves `true` once the engine is attached and draining `audio`.
         var startTask: Task<Bool, Never>?
-        /// Returns the ordered recording when compare mode is on, empty otherwise.
-        var feedTask: Task<[AudioChunk], Never>?
+        var feedTask: Task<Void, Never>?
         /// Returns the last transcript the engine emitted.
         var consumeTask: Task<String, Never>?
         /// The cleanup pass chosen at key-down, already warming. `nil` when cleanup is off.
@@ -105,10 +104,9 @@ final class DictationController {
     /// Negotiated once, ahead of time, so the microphone can open on key-down without
     /// first waiting for the speech framework.
     ///
-    /// Always Apple's format, in both modes. SpeechAnalyzer enforces 16-bit integer samples
-    /// as a hard precondition — feeding it float32 kills the process — while Parakeet's
-    /// `feed` converts whatever it gets. So the strict engine picks, the tolerant one adapts,
-    /// and compare mode can replay identical buffers into both.
+    /// Always Apple's format. SpeechAnalyzer enforces 16-bit integer samples as a hard
+    /// precondition — feeding it float32 kills the process — while Parakeet's `feed`
+    /// converts whatever it gets. So the strict engine picks and the tolerant one adapts.
     private var inputFormat: AVAudioFormat?
 
     /// How long capture keeps running after the key comes up.
@@ -121,10 +119,6 @@ final class DictationController {
     private var holdStarted: Date?
     private var releasedAt: Date?
     private var engineName = ""
-
-    /// Compare mode only: the recording, kept so every engine sees identical audio.
-    private var recorded: [AudioChunk] = []
-    private var isComparing = false
 
     init(
         formatter: (any TextFormatter)? = nil,
@@ -160,21 +154,12 @@ final class DictationController {
 
     // MARK: - Button-driven recording
 
-    /// Starts a recording from a Record button rather than the hotkey.
-    ///
-    /// Wispr Flow's hotkey is held down for the duration **only in compare mode**. Reaching
-    /// into another app is a comparison affordance; during ordinary dictation it would mean
-    /// every recording silently shipped your audio to a third party's servers.
+    /// Starts a recording from the Record button rather than the hotkey.
     func startButtonRecording() {
-        guard case .idle = state else { return }
-        if Settings.shared.compareMode { WisprTrigger.press() }
         beginDictation()
     }
 
-    /// Releases Wispr's hotkey first, so its upload starts while our own engines are still
-    /// finishing — otherwise every run would wait the full round trip end to end.
     func stopButtonRecording() {
-        WisprTrigger.release()
         endDictation()
     }
 
@@ -226,15 +211,12 @@ final class DictationController {
         transcript = ""
         holdStarted = Date()
         releasedAt = nil
-        isComparing = Settings.shared.compareMode
-        recorded.removeAll(keepingCapacity: true)
-        engineName = isComparing ? "Comparing…" : Settings.shared.engine.displayName
+        engineName = Settings.shared.engine.displayName
 
         // The cleanup mode is fixed for the whole hold, and its model starts loading now,
         // while the person talks. Smart cleanup used to build its language-model session
         // only after release, which put the model's load time into the wait for the text.
-        // Compare mode never types anything, so it never cleans anything either.
-        if Settings.shared.cleanupEnabled, !isComparing {
+        if Settings.shared.cleanupEnabled {
             let formatter = activeFormatter
             formatter.prewarm()
             mine.formatter = formatter
@@ -321,18 +303,12 @@ final class DictationController {
             mine.engine = engine
 
             // Audio must reach the engine in capture order. A stream plus a single draining
-            // task guarantees that; spawning a Task per buffer would not. The recording is
-            // accumulated inside the same ordered drain for the same reason — unstructured
-            // tasks could assemble the replay out of order and produce word-salad.
+            // task guarantees that; spawning a Task per buffer would not.
             let audio = mine.audio
-            let comparing = isComparing
             mine.feedTask = Task.detached(priority: .userInitiated) {
-                var recording: [AudioChunk] = []
                 for await chunk in audio {
-                    if comparing { recording.append(chunk) }
                     await engine.feed(chunk)
                 }
-                return recording
             }
 
             // Returns the last snapshot as well as showing each one. The finish pass types
@@ -380,7 +356,7 @@ final class DictationController {
 
         // Backstop only. Everything below should return; if an engine wedges anyway, the
         // HUD must not stay up with the hotkey deaf to further presses.
-        let deadline = isComparing ? 30.0 : 15.0
+        let deadline = 15.0
         finishWatchdog?.cancel()
         let watchdog = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(deadline))
@@ -409,18 +385,12 @@ final class DictationController {
 
             // Drain every captured buffer into the engine before asking it to finalize,
             // then wait for its last snapshot.
-            recorded = await mine.feedTask?.value ?? []
+            await mine.feedTask?.value
             await mine.engine?.finish()
             let raw = await mine.consumeTask?.value ?? ""
 
             // The watchdog fired, or the controller was deactivated: this run is abandoned.
             guard utterance === mine else { return }
-
-            if isComparing {
-                await runComparison()
-                settle(mine)
-                return
-            }
 
             guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 settle(mine)
@@ -488,88 +458,6 @@ final class DictationController {
     }
 
     // MARK: - Helpers
-
-    private func retainForComparison(_ chunk: AudioChunk) {
-        guard isComparing else { return }
-        recorded.append(chunk)
-    }
-
-    /// Replays the recording through every engine and files the results as one group.
-    ///
-    /// Nothing is injected in this mode — the point is to read the outputs side by side,
-    /// and typing one of them into whatever had focus would be a surprise.
-    private func runComparison() async {
-        let chunks = recorded
-        recorded.removeAll(keepingCapacity: false)
-
-        guard !chunks.isEmpty, let holdStarted, let releasedAt else {
-            state = .idle
-            transcript = ""
-            return
-        }
-
-        transcript = "Transcribing…"
-
-        let group = UUID().uuidString
-        let held = releasedAt.timeIntervalSince(holdStarted)
-
-        // Filed one at a time as each engine finishes, so the window fills in progressively
-        // rather than snapping both rows into place at the end.
-        let results = await EngineComparison.run(chunks: chunks) { result in
-            RunLog.record(
-                DictationRun(
-                    date: releasedAt,
-                    engine: result.engine,
-                    audioSeconds: held,
-                    processSeconds: result.seconds,
-                    text: result.text,
-                    group: group
-                )
-            )
-        }
-
-        for result in results {
-            Log.speech.info("""
-                compare · \(result.engine, privacy: .public): \
-                \(result.seconds, format: .fixed(precision: 2))s — \
-                \(result.text, privacy: .public)
-                """)
-        }
-
-        // Wispr Flow, if its hotkey was held for this same utterance. It transcribes in the
-        // cloud, so its row lands after both local engines have already finished — the wait
-        // happens here rather than blocking the rows above from appearing.
-        if WisprReader.isInstalled {
-            transcript = "Waiting for Wispr Flow…"
-            if let wispr = await WisprReader.result(after: holdStarted, timeout: 8) {
-                RunLog.record(
-                    DictationRun(
-                        date: releasedAt,
-                        engine: wispr.engine,
-                        audioSeconds: held,
-                        processSeconds: wispr.seconds,
-                        text: wispr.text,
-                        group: group
-                    )
-                )
-                Log.speech.info("""
-                    compare · \(wispr.engine, privacy: .public): \
-                    \(wispr.seconds, format: .fixed(precision: 2))s — \
-                    \(wispr.text, privacy: .public)
-                    """)
-            } else {
-                Log.speech.info("compare · Wispr Flow: no result (hotkey not held, or timed out)")
-            }
-        }
-
-        self.holdStarted = nil
-        self.releasedAt = nil
-        isComparing = false
-        state = .idle
-        transcript = ""
-
-        if Settings.shared.soundEnabled { NSSound(named: "Glass")?.play() }
-    }
 
     /// Files the finished utterance for the dashboard.
     ///

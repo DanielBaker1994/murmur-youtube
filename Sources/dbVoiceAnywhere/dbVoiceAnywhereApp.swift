@@ -38,13 +38,6 @@ struct dbVoiceAnywhereApp: App {
         } label: {
             Image(systemName: delegate.controller.state.isActive ? "waveform.circle.fill" : "waveform")
         }
-
-        Window("Engine comparison", id: "comparison") {
-            ComparisonWindow(controller: delegate.controller)
-        }
-        .defaultSize(width: 640, height: 560)
-        .windowResizability(.contentMinSize)
-        .defaultLaunchBehavior(.suppressed)
     }
 }
 
@@ -88,18 +81,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 RunLog.clear()
                 RunStore.shared.reload()
             case "show":
-                Self.showComparisonWindow()
+                Self.showMainWindow()
             default:
                 break
             }
         }
     }
 
-    /// Raises the comparison window without needing SwiftUI's `openWindow` environment
-    /// value — usable from the app delegate and from a URL handler.
-    static func showComparisonWindow() {
+    /// Raises the main window without needing SwiftUI's `openWindow` environment value —
+    /// usable from the app delegate and from a URL handler.
+    static func showMainWindow() {
         RunStore.shared.reload()
-        if let existing = NSApp.windows.first(where: { $0.title == "Engine comparison" }) {
+        if let existing = NSApp.windows.first(where: { $0.title == "dbVoiceAnywhere" }) {
             existing.makeKeyAndOrderFront(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -176,8 +169,6 @@ private struct MenuContent: View {
             }
         }
 
-        Toggle("Compare mode", isOn: $settings.compareMode)
-
         Toggle("Clean up text", isOn: $settings.cleanupEnabled)
 
         if settings.cleanupEnabled {
@@ -191,13 +182,6 @@ private struct MenuContent: View {
         Toggle("Sound", isOn: $settings.soundEnabled)
 
         Divider()
-
-        Button("Show comparison window") {
-            RunStore.shared.reload()
-            openWindow(id: "comparison")
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        .keyboardShortcut("d")
 
         if !Permissions.hasAccessibility {
             Button("Grant Accessibility…") { Permissions.openAccessibilitySettings() }
