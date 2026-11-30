@@ -5,6 +5,8 @@ import SwiftUI
 struct SettingsWindow: View {
     @Bindable var controller: DictationController
     @State private var settings = Settings.shared
+    @State private var devices: [InputDevice] = AudioDevices.inputs()
+    @State private var active: InputDevice? = AudioDevices.resolve(preferredUID: Settings.preferredInputUID)
 
     var body: some View {
         ZStack {
@@ -32,6 +34,23 @@ struct SettingsWindow: View {
                     }
                     note("Hold this key anywhere to dictate. The window's Record button works "
                         + "regardless of what's focused.")
+                }
+
+                panel(label: "Microphone") {
+                    microphoneRow(title: "System default", uid: "")
+                    ForEach(devices) { device in
+                        microphoneRow(
+                            title: device.name + (device.isBluetooth ? " (Bluetooth)" : ""),
+                            uid: device.uid)
+                    }
+                    HStack(spacing: DS.Space.snug) {
+                        TransportKey(title: "Refresh", isEngaged: false, engagedColor: DS.Color.ink) {
+                            refreshDevices()
+                        }
+                    }
+                    note("Using: \(active?.name ?? "no input found"). A forced device that is "
+                        + "unplugged falls back to the system default. If AirPods stay silent, "
+                        + "force the Mac's built-in mic here.")
                 }
 
                 panel(label: "Model") {
@@ -72,6 +91,27 @@ struct SettingsWindow: View {
         .hiddenTitleBar()
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func microphoneRow(title: String, uid: String) -> some View {
+        TransportKey(
+            title: title,
+            isEngaged: settings.preferredInputUID == uid,
+            engagedColor: DS.Color.ink
+        ) {
+            settings.preferredInputUID = uid
+            refreshDevices()
+        }
+        .background {
+            if settings.preferredInputUID == uid {
+                RoundedRectangle(cornerRadius: DS.Radius.control).fill(DS.Color.selection)
+            }
+        }
+    }
+
+    private func refreshDevices() {
+        devices = AudioDevices.inputs()
+        active = AudioDevices.resolve(preferredUID: settings.preferredInputUID)
     }
 
     private func panel<Content: View>(

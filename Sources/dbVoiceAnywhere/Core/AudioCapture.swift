@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 
@@ -8,7 +9,9 @@ import Foundation
 /// Contention is limited to the instant of starting or stopping; the tap otherwise takes an
 /// uncontended lock once per ~43 ms buffer.
 final class AudioCapture: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    /// Rebuilt on every `start()`: an engine keeps the format of the device it first saw,
+    /// and a Bluetooth headset switching to its 16 kHz call profile makes that stale.
+    private var engine = AVAudioEngine()
     private let lock = NSLock()
     private nonisolated(unsafe) var converter: AVAudioConverter?
     private nonisolated(unsafe) var outputFormat: AVAudioFormat?
@@ -37,7 +40,15 @@ final class AudioCapture: @unchecked Sendable {
     ) throws {
         guard !isRunning else { return }
 
+        engine = AVAudioEngine()
         let input = engine.inputNode
+        let device = AudioDevices.resolve(preferredUID: Settings.preferredInputUID)
+        if let device, var id = Optional(device.id), let unit = input.audioUnit {
+            let status = AudioUnitSetProperty(
+                unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+            if status != noErr { Log.audio.error("could not select input \(device.name): \(status)") }
+        }
         let nativeFormat = input.outputFormat(forBus: 0)
 
         lock.withLock {
@@ -64,7 +75,7 @@ final class AudioCapture: @unchecked Sendable {
             throw error
         }
         isRunning = true
-        Log.audio.info("capture started — native \(nativeFormat.sampleRate)Hz → engine \(outputFormat.sampleRate)Hz")
+        Log.audio.info("capture started on \(device?.name ?? "default") — native \(nativeFormat.sampleRate)Hz → engine \(outputFormat.sampleRate)Hz")
     }
 
     /// Stops capture.

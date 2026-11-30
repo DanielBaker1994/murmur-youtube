@@ -45,9 +45,20 @@ final class Settings {
         didSet { defaults.set(soundEnabled, forKey: Keys.soundEnabled) }
     }
 
+    /// UID of the microphone to force; empty means follow the system default.
+    var preferredInputUID: String {
+        didSet { defaults.set(preferredInputUID, forKey: Keys.preferredInputUID) }
+    }
+
+    /// Thread-safe read for the audio start path.
+    nonisolated static var preferredInputUID: String {
+        UserDefaults.standard.string(forKey: Keys.preferredInputUID) ?? ""
+    }
+
     private let defaults = UserDefaults.standard
 
-    private enum Keys {
+    fileprivate enum Keys {
+        static let preferredInputUID = "preferredInputUID"
         static let pushToTalkKey = "pushToTalkKey"
         static let cleanupEnabled = "cleanupEnabled"
         static let soundEnabled = "soundEnabled"
@@ -59,6 +70,7 @@ final class Settings {
         let raw = defaults.string(forKey: Keys.pushToTalkKey) ?? PushToTalkKey.rightOption.rawValue
         pushToTalkKey = PushToTalkKey(rawValue: raw) ?? .rightOption
         // Apple by default: no download, no dependency, live text while speaking.
+        preferredInputUID = defaults.string(forKey: Keys.preferredInputUID) ?? ""
         engine = SpeechEngineChoice(rawValue: defaults.string(forKey: Keys.engine) ?? "") ?? .apple
         cleanupEnabled = defaults.object(forKey: Keys.cleanupEnabled) as? Bool ?? true
         smartCleanup = defaults.object(forKey: Keys.smartCleanup) as? Bool ?? false
