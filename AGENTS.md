@@ -1,5 +1,14 @@
 # Working on this repo
 
+## Release rule (owner, 2026-11-30)
+
+After every change that lands on `main`: commit, then **`make release`**. It pushes, builds and
+signs the app on this Mac with the stable `kitchen-sink codesign` cert, and REPLACES the one
+GitHub release (tag `latest`; every older release is deleted). Other Macs never build: they
+install and update only from that release with `apps-update` (`~/.dotfiles/apps/apps-update.sh`:
+sudo once, stop, swap /Applications, login items, permission panes). No versioned
+(`vX.Y.Z`) releases. Same rule in bansho, twigly and murmur-youtube.
+
 Read this before changing anything. It is written for a coding agent picking the project up
 cold, and it is mostly a list of things that look wrong but aren't, plus things that look
 fine and will bite you.

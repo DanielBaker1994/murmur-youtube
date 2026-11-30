@@ -121,9 +121,17 @@ install: app
 clean:
 	@rm -rf .build "$(STAGE)" "$(SCRATCH)"
 
-## Zip the signed app (ditto keeps the signature intact) and publish it as a GitHub release.
-## Usage: make release TAG=v0.1.0
-release: app
-	@test -n "$(TAG)" || { echo "usage: make release TAG=vX.Y.Z"; exit 1; }
-	@ditto -c -k --keepParent "$(BUNDLE)" "$(STAGE)/dbVoiceAnywhere.zip"
-	gh release create "$(TAG)" "$(STAGE)/dbVoiceAnywhere.zip" --title "$(TAG)" --notes "macOS build"
+# Publish THE release: one per app, tag `latest`, every older release deleted.
+# Rule: run after every change pushed to main (AGENTS.md). Built + signed HERE with the
+# stable cert, so other Macs keep their privacy grants across updates
+# (~/.dotfiles apps/apps-update.sh installs it).
+release:
+	@git diff --quiet HEAD || { echo "release: commit your changes first"; exit 1; }
+	@git push -q origin HEAD
+	@$(MAKE) --no-print-directory app
+	@rm -f "$(STAGE)/dbVoiceAnywhere.zip" && ditto -c -k --norsrc --keepParent "$(BUNDLE)" "$(STAGE)/dbVoiceAnywhere.zip"
+	@for t in $$(gh release list --limit 100 --json tagName -q '.[].tagName'); do gh release delete "$$t" -y --cleanup-tag; done
+	@gh release create latest "$(STAGE)/dbVoiceAnywhere.zip" --target "$$(git rev-parse HEAD)" --latest \
+	  --title "dbVoiceAnywhere $$(git rev-parse --short HEAD)" \
+	  --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: apps-update (~/.dotfiles)."
+	@echo "released dbVoiceAnywhere $$(git rev-parse --short HEAD)"
