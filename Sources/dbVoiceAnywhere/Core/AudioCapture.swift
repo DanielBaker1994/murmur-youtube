@@ -31,6 +31,15 @@ final class AudioCapture: @unchecked Sendable {
 
     var bufferCount: Int { deliveredBuffers }
 
+    /// Loudest mapped level (0…1, -50 dBFS floor) seen since `start()`. Zero means the
+    /// device delivered nothing but digital silence, which is how a Bluetooth headset that
+    /// has not finished switching profiles looks.
+    private nonisolated(unsafe) var peak: Float = 0
+    var peakLevel: Float { peak }
+
+    private(set) var startedAt = Date()
+    private(set) var deviceName = "default"
+
     func resetBufferCount() { deliveredBuffers = 0 }
 
     func start(
@@ -56,6 +65,7 @@ final class AudioCapture: @unchecked Sendable {
             self.onLevel = onLevel
             self.outputFormat = outputFormat
             deliveredBuffers = 0
+            peak = 0
             converter = nativeFormat == outputFormat
                 ? nil
                 : AVAudioConverter(from: nativeFormat, to: outputFormat)
@@ -75,6 +85,8 @@ final class AudioCapture: @unchecked Sendable {
             throw error
         }
         isRunning = true
+        startedAt = Date()
+        deviceName = device?.name ?? "default"
         Log.audio.info("capture started on \(device?.name ?? "default") — native \(nativeFormat.sampleRate)Hz → engine \(outputFormat.sampleRate)Hz")
     }
 
@@ -132,7 +144,9 @@ final class AudioCapture: @unchecked Sendable {
         defer { lock.unlock() }
 
         deliveredBuffers &+= 1
-        onLevel?(Self.rms(of: buffer))
+        let level = Self.rms(of: buffer)
+        peak = max(peak, level)
+        onLevel?(level)
 
         guard let outputFormat else { return }
 

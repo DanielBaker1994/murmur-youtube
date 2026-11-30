@@ -345,8 +345,20 @@ final class DictationController {
         // Two buffers is ~85ms at 48kHz: shorter than any word worth transcribing. The mic
         // opens on key-down, so this measures the hold, not how long the engine took to
         // come up — a release before the engine is ready no longer throws the audio away.
+        let held = Date().timeIntervalSince(capture.startedAt)
         guard capture.bufferCount >= 2 else {
-            cancelDictation()
+            if held > 0.7 {
+                // Held long enough to have said something, yet the device delivered nothing.
+                fail("No audio from \(capture.deviceName). Pick another mic in Settings ▸ Microphone, then Refresh.")
+            } else {
+                cancelDictation()
+            }
+            return
+        }
+        // Buffers arrived but every one was digital silence: the device is connected and
+        // not producing sound (AirPods mid-switch to call mode, or a muted input).
+        if held > 1.0, capture.peakLevel < 0.01 {
+            fail("\(capture.deviceName) is silent. Pick another mic in Settings ▸ Microphone, then Refresh.")
             return
         }
 
