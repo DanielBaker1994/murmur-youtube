@@ -62,7 +62,7 @@ ifeq ($(strip $(SIGN_ID)),)
 SIGN_ID := -
 endif
 
-.PHONY: all build test app run install clean icon release
+.PHONY: all build test app run zip install clean icon release
 
 all: app
 
@@ -108,15 +108,14 @@ run: app
 	@pkill -x $(EXEC) 2>/dev/null || true
 	@open "$(BUNDLE)"
 
-## Ad-hoc signatures change on every rebuild, which resets the Accessibility grant.
-## Installing to /Applications keeps the path stable and makes re-granting a one-click fix.
-install: app
-	@pkill -x $(EXEC) 2>/dev/null || true
-	@# $(BUNDLE) is an absolute staging path — the destination must use $(APPNAME) alone.
-	@rm -rf "/Applications/$(APPNAME)"
-	@cp -R "$(BUNDLE)" "/Applications/$(APPNAME)"
-	@open "/Applications/$(APPNAME)"
-	@echo "installed to /Applications/$(APPNAME)"
+## Builds the same zip `make release` publishes and installs it the way every Mac does:
+## apps-update (~/.dotfiles) — stop, swap /Applications, launch, permission panes if needed.
+ZIP := $(STAGE)/dbVoiceAnywhere.zip
+zip: app
+	@rm -f "$(ZIP)" && ditto -c -k --norsrc --keepParent "$(BUNDLE)" "$(ZIP)"
+
+install: zip
+	@$(HOME)/.dotfiles/apps/apps-update.sh "$(ZIP)"
 
 clean:
 	@rm -rf .build "$(STAGE)" "$(SCRATCH)"
@@ -129,11 +128,10 @@ clean:
 release:
 	@git diff --quiet HEAD || { echo "release: commit your changes first"; exit 1; }
 	@git push -q origin HEAD
-	@$(MAKE) --no-print-directory app
-	@rm -f "$(STAGE)/dbVoiceAnywhere.zip" && ditto -c -k --norsrc --keepParent "$(BUNDLE)" "$(STAGE)/dbVoiceAnywhere.zip"
+	@$(MAKE) --no-print-directory zip
 	@tag="r$$(git rev-list --count HEAD)-$$(git rev-parse --short HEAD)"; \
-	  if gh release view "$$tag" >/dev/null 2>&1; then gh release upload "$$tag" "$(STAGE)/dbVoiceAnywhere.zip" --clobber; else \
-	  gh release create "$$tag" "$(STAGE)/dbVoiceAnywhere.zip" --target "$$(git rev-parse HEAD)" --latest \
+	  if gh release view "$$tag" >/dev/null 2>&1; then gh release upload "$$tag" "$(ZIP)" --clobber; else \
+	  gh release create "$$tag" "$(ZIP)" --target "$$(git rev-parse HEAD)" --latest \
 	    --title "dbVoiceAnywhere $$(git rev-parse --short HEAD)" \
 	    --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: apps-update (~/.dotfiles)."; fi && \
 	  for t in $$(gh release list --limit 100 --json tagName -q '.[].tagName'); do [ "$$t" = "$$tag" ] || gh release delete "$$t" -y --cleanup-tag; done
