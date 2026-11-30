@@ -62,7 +62,7 @@ ifeq ($(strip $(SIGN_ID)),)
 SIGN_ID := -
 endif
 
-.PHONY: all build test app run install clean icon
+.PHONY: all build test app run install clean icon release
 
 all: app
 
@@ -120,3 +120,10 @@ install: app
 
 clean:
 	@rm -rf .build "$(STAGE)" "$(SCRATCH)"
+
+## Zip the signed app (ditto keeps the signature intact) and publish it as a GitHub release.
+## Usage: make release TAG=v0.1.0
+release: app
+	@test -n "$(TAG)" || { echo "usage: make release TAG=vX.Y.Z"; exit 1; }
+	@ditto -c -k --keepParent "$(BUNDLE)" "$(STAGE)/dbVoiceAnywhere.zip"
+	gh release create "$(TAG)" "$(STAGE)/dbVoiceAnywhere.zip" --title "$(TAG)" --notes "macOS build"
