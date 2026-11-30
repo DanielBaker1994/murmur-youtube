@@ -169,20 +169,26 @@ private struct MenuContent: View {
             VStack(alignment: .leading, spacing: DS.Space.snug) {
                 Silkscreen(text: "Hold \(settings.pushToTalkKey.displayName) to dictate")
 
-                Picker(selection: Binding(
-                    get: { settings.pushToTalkKey },
-                    set: { key in
-                        settings.pushToTalkKey = key
-                        controller.reloadHotkey()
-                    }
-                )) {
+                // The same keys as the Settings window, reading the same stored value, so
+                // the two can never show different choices.
+                HStack(spacing: DS.Space.snug) {
                     ForEach(PushToTalkKey.allCases, id: \.self) { key in
-                        Text(key.displayName).tag(key)
+                        TransportKey(
+                            title: key.displayName,
+                            isEngaged: settings.pushToTalkKey == key,
+                            engagedColor: DS.Color.ink
+                        ) {
+                            settings.pushToTalkKey = key
+                            controller.reloadHotkey()
+                        }
+                        .background {
+                            if settings.pushToTalkKey == key {
+                                RoundedRectangle(cornerRadius: DS.Radius.control)
+                                    .fill(DS.Color.selection)
+                            }
+                        }
                     }
-                } label: {
-                    Text("Push-to-talk key").font(DS.Font.label).foregroundStyle(DS.Color.ink)
                 }
-                .pickerStyle(.menu)
 
                 switchRow("Clean up text", isOn: $settings.cleanupEnabled)
 
