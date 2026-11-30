@@ -53,16 +53,9 @@ struct MainWindow: View {
             ForEach(Section.allCases) { candidate in
                 TransportKey(
                     title: candidate.title,
-                    isEngaged: section == candidate,
-                    engagedColor: DS.Color.ink
+                    isLatched: section == candidate
                 ) {
                     withAnimation(DS.Motion.panel) { section = candidate }
-                }
-                .background {
-                    if section == candidate {
-                        RoundedRectangle(cornerRadius: DS.Radius.control)
-                            .fill(DS.Color.selection)
-                    }
                 }
             }
             Spacer()

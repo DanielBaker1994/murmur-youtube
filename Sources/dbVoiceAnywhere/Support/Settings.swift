@@ -50,14 +50,9 @@ final class Settings {
         didSet { defaults.set(preferredInputUID, forKey: Keys.preferredInputUID) }
     }
 
-    /// Thread-safe read for the audio start path.
-    nonisolated static var preferredInputUID: String {
-        UserDefaults.standard.string(forKey: Keys.preferredInputUID) ?? ""
-    }
-
     private let defaults = UserDefaults.standard
 
-    fileprivate enum Keys {
+    private enum Keys {
         static let preferredInputUID = "preferredInputUID"
         static let pushToTalkKey = "pushToTalkKey"
         static let cleanupEnabled = "cleanupEnabled"

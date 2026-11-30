@@ -57,7 +57,7 @@ actor ParakeetEngine: TranscriptionEngine {
         do {
             samples.append(contentsOf: try converter.resampleBuffer(buffer))
         } catch {
-            Log.speech.error("Parakeet: audio conversion failed — \(error.localizedDescription)")
+            Log.speech.error("Parakeet: audio conversion failed — \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -96,7 +96,7 @@ actor ParakeetEngine: TranscriptionEngine {
                 )
             )
         } catch {
-            Log.speech.error("Parakeet failed: \(error.localizedDescription)")
+            Log.speech.error("Parakeet failed: \(error.localizedDescription, privacy: .public)")
             continuation?.finish(throwing: error)
             continuation = nil
         }

@@ -18,10 +18,18 @@ let package = Package(
             path: "Sources/MurmurDictionary",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        // Microphone choice and capture-health decisions, apart from CoreAudio so the
+        // Bluetooth cases that cannot be produced on demand can still be tested.
+        .target(
+            name: "MurmurAudio",
+            path: "Sources/MurmurAudio",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .executableTarget(
             name: "dbVoiceAnywhere",
             dependencies: [
                 "MurmurDictionary",
+                "MurmurAudio",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "Sources/dbVoiceAnywhere",
@@ -34,6 +42,12 @@ let package = Package(
             dependencies: ["MurmurDictionary"],
             path: "Tests/MurmurDictionaryTests",
             resources: [.copy("dictionary-test-vectors.json")],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "MurmurAudioTests",
+            dependencies: ["MurmurAudio"],
+            path: "Tests/MurmurAudioTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

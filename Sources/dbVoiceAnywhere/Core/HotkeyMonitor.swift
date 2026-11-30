@@ -56,6 +56,9 @@ final class HotkeyMonitor {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var isPressed = false
+    /// While the key is held, polls the hardware key state so a release the tap never saw
+    /// still ends the dictation.
+    private var releaseWatch: Timer?
 
     var key: PushToTalkKey = .rightOption
     var onPress: (() -> Void)?
@@ -100,7 +103,7 @@ final class HotkeyMonitor {
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
 
-        Log.hotkey.info("listening for \(self.key.displayName)")
+        Log.hotkey.info("listening for \(self.key.displayName, privacy: .public)")
         return true
     }
 
@@ -114,15 +117,21 @@ final class HotkeyMonitor {
         tap = nil
         runLoopSource = nil
         isPressed = false
+        releaseWatch?.invalidate()
+        releaseWatch = nil
     }
 
     // MARK: - Tap callback
 
     /// - Returns: `true` if the event should be swallowed rather than passed along.
     private func handle(type: CGEventType, keyCode: Int64, flags: CGEventFlags) -> Bool {
-        // The system disables a tap that runs too slowly or is interrupted; re-arm it.
+        // The system disables a tap whose callback is slow or interrupted, and while it is
+        // disabled key events go straight past it. Re-arm it, then reconcile with the real
+        // key state: the release may well have gone by in the gap.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            Log.hotkey.error("event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)); re-arming")
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            reconcile()
             return false
         }
 
@@ -130,10 +139,52 @@ final class HotkeyMonitor {
 
         let nowPressed = flags.contains(key.flag)
         guard nowPressed != isPressed else { return false }
-        isPressed = nowPressed
-
-        if nowPressed { onPress?() } else { onRelease?() }
-
+        transition(to: nowPressed)
         return key.shouldConsumeEvent
+    }
+
+    /// Records the new key state and reports it.
+    ///
+    /// The callbacks run on the next main-queue turn, never inside the tap callback.
+    /// Key-down opens the microphone, which can take a second or more on a Bluetooth headset
+    /// switching to its call profile. Done inline, that stalls every keyboard event on the
+    /// system, macOS disables the tap for being slow, and the key-up is never seen. Then the
+    /// next press is ignored as "already down" and only the release after it stops the
+    /// recording. The main queue is FIFO, so press and release still arrive in order.
+    private func transition(to pressed: Bool) {
+        isPressed = pressed
+        if pressed {
+            startReleaseWatch()
+            DispatchQueue.main.async { [weak self] in self?.onPress?() }
+        } else {
+            releaseWatch?.invalidate()
+            releaseWatch = nil
+            DispatchQueue.main.async { [weak self] in self?.onRelease?() }
+        }
+    }
+
+    /// The hardware's view of the key, independent of what the tap has or hasn't seen.
+    /// `hidSystemState`, because a consumed event never reaches the session state.
+    private var keyIsDown: Bool {
+        CGEventSource.flagsState(.hidSystemState).contains(key.flag)
+    }
+
+    private func reconcile() {
+        let down = keyIsDown
+        guard down != isPressed else { return }
+        Log.hotkey.error("missed a \(down ? "press" : "release", privacy: .public) of \(self.key.displayName, privacy: .public); recovering")
+        transition(to: down)
+    }
+
+    private func startReleaseWatch() {
+        releaseWatch?.invalidate()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPressed else { return }
+                self.reconcile()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        releaseWatch = timer
     }
 }

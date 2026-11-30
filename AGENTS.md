@@ -125,7 +125,22 @@ tccutil reset Accessibility ai.pivotstudio.dbvoiceanywhere
 A bare `tccutil reset Accessibility` wipes every app on the machine. Then quit System
 Settings entirely (⌘Q) before reopening; the Privacy pane caches its list.
 
-**`log` may be shadowed in the user's shell.** Use `/usr/bin/log` explicitly.
+**`log` may be shadowed in the user's shell.** Use `/usr/bin/log` explicitly. The menu bar's
+**Show Log…** writes this run's log to `~/Library/Logs/dbVoiceAnywhere/` and opens it in Console;
+ask for that file first when something fails on another Mac.
+
+**Never do slow work inside the hotkey's event-tap callback.** `HotkeyMonitor` hands press and
+release to the main queue on purpose. Opening a Bluetooth mic takes seconds; done inline, macOS
+disables the tap and the key-up is lost ("release doesn't stop, press twice"). The tap also
+reconciles with `CGEventSource.flagsState(.hidSystemState)` after a disable and polls it while
+the key is held — `.combinedSessionState` doesn't see a key the tap swallowed.
+
+**Microphone policy lives in `MurmurAudio`** (tested by `make test`): which device to bind,
+when a capture counts as dead (no buffers, or every sample exactly zero — never "quiet"), and
+the one retry (built-in mic instead of a silent Bluetooth headset). `AudioCapture` rebuilds the
+engine on `AVAudioEngineConfigurationChange`; that is what keeps a capture alive through an
+AirPods profile switch. `CADefaultDeviceAggregate-*` is AVAudioEngine's own hidden device and
+is filtered out of the list.
 
 **Don't run the `.app` from the repo folder.** It's iCloud-synced and the sync engine can
 corrupt the signature. `make install` puts the running copy in `/Applications`.

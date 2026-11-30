@@ -1,3 +1,4 @@
+import MurmurAudio
 import MurmurDictionary
 import AVFoundation
 import AppKit
@@ -85,6 +86,10 @@ final class DictationController {
         var consumeTask: Task<String, Never>?
         /// The cleanup pass chosen at key-down, already warming. `nil` when cleanup is off.
         var formatter: (any TextFormatter)?
+        /// Checks, a moment after the mic opens, that it is delivering sound.
+        var healthTask: Task<Void, Never>?
+        /// The one automatic retry on a dead microphone has been spent.
+        var recovered = false
 
         init() {
             // Unbounded on purpose. The microphone starts on key-down, before the engine
@@ -136,6 +141,10 @@ final class DictationController {
         hotkey.key = Settings.shared.pushToTalkKey
         hotkey.onPress = { [weak self] in self?.beginDictation() }
         hotkey.onRelease = { [weak self] in self?.endDictation() }
+        MicrophoneMonitor.shared.onChange = { [weak self] in self?.capture.invalidate() }
+        capture.onConfigurationChange = { [weak self] in
+            Task { @MainActor in self?.configurationChangedMidCapture() }
+        }
         warmUp()
         return hotkey.start()
     }
@@ -181,7 +190,7 @@ final class DictationController {
                 try await engine.prepare()
                 return engine
             } catch {
-                Log.speech.error("engine warm-up failed: \(error.localizedDescription)")
+                Log.speech.error("engine warm-up failed: \(error.localizedDescription, privacy: .public)")
                 return nil
             }
         }
@@ -199,7 +208,12 @@ final class DictationController {
     // MARK: - Dictation
 
     private func beginDictation() {
-        guard case .idle = state else { return }
+        // A press while an error is showing starts a new dictation. Ignoring it, as this
+        // once did for the error's three seconds, reads as "the key needs pressing twice".
+        switch state {
+        case .idle, .error: break
+        case .starting, .listening, .finishing: return
+        }
 
         // A new utterance. Anything still running for an older one stands down at its next
         // check, because it no longer owns `utterance`.
@@ -239,7 +253,11 @@ final class DictationController {
 
     private func startCapture(for mine: Utterance, format: AVAudioFormat) throws {
         let continuation = mine.audioContinuation
+        let mics = MicrophoneMonitor.shared
+        let binding = mics.binding(preferredUID: Settings.shared.preferredInputUID)
         try capture.start(
+            on: binding,
+            displayDevice: mics.effective(binding: binding),
             outputFormat: format,
             onBuffer: { chunk in continuation.yield(chunk) },
             onLevel: { [weak self] level in
@@ -247,6 +265,8 @@ final class DictationController {
             }
         )
         mine.captureStarted = true
+        mics.inUse = capture.device
+        scheduleHealthCheck(for: mine)
 
         // The microphone is live, so as far as the person is concerned we're listening —
         // whether or not the engine has attached yet.
@@ -254,6 +274,81 @@ final class DictationController {
             state = .listening
             if Settings.shared.soundEnabled { NSSound(named: "Tink")?.play() }
         }
+    }
+
+    // MARK: - Microphone health
+
+    /// Long enough for a working device to deliver a dozen buffers; short enough that the
+    /// retry happens while the person is still talking.
+    private static let healthWindow: Duration = .seconds(1)
+
+    private func scheduleHealthCheck(for mine: Utterance) {
+        mine.healthTask?.cancel()
+        mine.healthTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.healthWindow)
+            guard !Task.isCancelled, let self, self.utterance === mine,
+                  case .listening = self.state
+            else { return }
+            self.checkHealth(of: mine)
+        }
+    }
+
+    /// The device switched format mid-capture (a Bluetooth profile switch). Give it a full
+    /// window on the new format before judging it.
+    private func configurationChangedMidCapture() {
+        guard let mine = utterance, mine.captureStarted else { return }
+        MicrophoneMonitor.shared.inUse = capture.device
+        scheduleHealthCheck(for: mine)
+    }
+
+    /// One retry while the person is still holding the key: on the built-in mic if the dead
+    /// device is Bluetooth, otherwise on the same device with a fresh engine. A second
+    /// failure is reported at release.
+    private func checkHealth(of mine: Utterance) {
+        let health = capture.health
+        guard health != .healthy, !mine.recovered else { return }
+        mine.recovered = true
+
+        let mics = MicrophoneMonitor.shared
+        let failing = capture.device
+        let binding: InputDevice?
+        switch InputRouting.recovery(for: failing, devices: mics.devices) {
+        case .switchTo(let replacement):
+            // Remembered until the default input changes, so the next hold opens the
+            // working mic straight away instead of losing another second.
+            mics.bluetoothFallback = replacement
+            binding = replacement
+            Log.audio.error("\(failing?.name ?? "input", privacy: .public) gave \(String(describing: health), privacy: .public) after 1s; switching to \(replacement.name, privacy: .public)")
+        case .reopen:
+            binding = mics.binding(preferredUID: Settings.shared.preferredInputUID)
+            Log.audio.error("\(failing?.name ?? "input", privacy: .public) gave \(String(describing: health), privacy: .public) after 1s; reopening it")
+        }
+
+        do {
+            try capture.restart(on: binding, displayDevice: mics.effective(binding: binding))
+            mics.inUse = capture.device
+        } catch {
+            fail("\(capture.deviceName) could not be opened: \(error.localizedDescription)")
+        }
+    }
+
+    /// Ends a hold whose microphone delivered nothing, saying which device and what to do.
+    private func reportDeadInput(_ health: CaptureHealth) {
+        let mics = MicrophoneMonitor.shared
+        let name = capture.deviceName
+        var message = switch health {
+        case .noBuffers: "No audio from \(name)."
+        case .digitalSilence, .healthy:
+            "\(name) sent only silence: muted, input level at zero (System Settings ▸ Sound ▸ Input), or still connecting."
+        }
+        if case .switchTo(let replacement) = InputRouting.recovery(for: capture.device, devices: mics.devices) {
+            mics.bluetoothFallback = replacement
+            message += " The next dictation will use \(replacement.name)."
+        } else {
+            message += " Or pick another mic in Settings ▸ Microphone."
+        }
+        mics.problem = message
+        fail(message)
     }
 
     /// Brings the engine up behind an already-open microphone and starts draining the
@@ -345,22 +440,20 @@ final class DictationController {
         // Two buffers is ~85ms at 48kHz: shorter than any word worth transcribing. The mic
         // opens on key-down, so this measures the hold, not how long the engine took to
         // come up — a release before the engine is ready no longer throws the audio away.
-        let held = Date().timeIntervalSince(capture.startedAt)
+        let held = mine.captureStarted ? Date().timeIntervalSince(capture.startedAt) : 0
         guard capture.bufferCount >= 2 else {
-            if held > 0.7 {
-                // Held long enough to have said something, yet the device delivered nothing.
-                fail("No audio from \(capture.deviceName). Pick another mic in Settings ▸ Microphone, then Refresh.")
-            } else {
-                cancelDictation()
-            }
+            // Held long enough to have said something, yet the device delivered nothing.
+            if held > 0.7 { reportDeadInput(.noBuffers) } else { cancelDictation() }
             return
         }
-        // Buffers arrived but every one was digital silence: the device is connected and
-        // not producing sound (AirPods mid-switch to call mode, or a muted input).
-        if held > 1.0, capture.peakLevel < 0.01 {
-            fail("\(capture.deviceName) is silent. Pick another mic in Settings ▸ Microphone, then Refresh.")
+        // Buffers arrived but every sample was digital zero: connected, producing no sound.
+        // Exact zero, not "quiet": a quiet speaker must never be mistaken for a dead mic.
+        if held > 1.0, capture.peakSample < CaptureHealth.silenceFloor {
+            reportDeadInput(.digitalSilence)
             return
         }
+        MicrophoneMonitor.shared.problem = nil
+        mine.healthTask?.cancel()
 
         state = .finishing
         level = 0
@@ -460,6 +553,7 @@ final class DictationController {
     /// Stops everything an abandoned utterance owns. Its engine is finished off the main
     /// actor so a wedged analyzer can't hold up the caller.
     private func tearDown(_ mine: Utterance) {
+        mine.healthTask?.cancel()
         mine.startTask?.cancel()
         mine.audioContinuation.finish()
         mine.feedTask?.cancel()
@@ -500,7 +594,7 @@ final class DictationController {
     }
 
     private func fail(_ message: String) {
-        Log.app.error("\(message)")
+        Log.app.error("\(message, privacy: .public)")
         let mine = utterance
         utterance = nil
         finishWatchdog?.cancel()

@@ -192,28 +192,41 @@ struct TransportKey: View {
     var isEngaged = false
     var engagedColor: Color = DS.Color.record
     var isEnabled = true
+    /// Stays down, the way a latching key on a deck shows which mode is selected. For a
+    /// choice among several keys; `isEngaged` is for a momentary state such as recording.
+    var isLatched = false
     let action: () -> Void
 
     @State private var isPressed = false
 
+    private var isDown: Bool { isPressed || isLatched }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: DS.Space.tight) {
+                if isLatched {
+                    Circle()
+                        .fill(DS.Color.ink)
+                        .frame(width: DS.Material.keyPip, height: DS.Material.keyPip)
+                }
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 10, weight: .bold))
                 }
                 Silkscreen(text: title, color: labelColor)
             }
+            // The latched pip adds width; the label stays on one line regardless.
+            .fixedSize()
             .frame(minWidth: DS.Material.keyMinWidth)
             .frame(height: DS.Material.keyHeight)
             .padding(.horizontal, DS.Space.base)
             .background(cap)
-            .offset(y: isPressed ? DS.Material.keyTravel : 0)
+            .offset(y: isDown ? DS.Material.keyTravel : 0)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityAddTraits(isLatched ? .isSelected : [])
         .onLongPressGesture(minimumDuration: 0) {} onPressingChanged: { pressing in
             withAnimation(pressing ? DS.Motion.press : DS.Motion.release) { isPressed = pressing }
         }
@@ -226,19 +239,20 @@ struct TransportKey: View {
     private var cap: some View {
         ZStack {
             RoundedRectangle(cornerRadius: DS.Radius.control)
-                .fill(DS.Color.cap)
+                .fill(isLatched ? DS.Color.capLatched : DS.Color.cap)
             // Top bevel catches the light; bottom bevel is in shade. Swapped when pressed.
             RoundedRectangle(cornerRadius: DS.Radius.control)
-                .strokeBorder(isPressed ? DS.Color.panelShade : DS.Color.panelHighlight,
+                .strokeBorder(isDown ? DS.Color.panelShade : DS.Color.panelHighlight,
                               lineWidth: DS.Border.bevel)
             RoundedRectangle(cornerRadius: DS.Radius.control)
-                .strokeBorder(DS.Color.seam.opacity(0.5), lineWidth: DS.Border.hairline)
+                .strokeBorder(isLatched ? DS.Color.selectionEdge : DS.Color.seam.opacity(0.5),
+                              lineWidth: DS.Border.hairline)
         }
         .shadow(
-            color: (isPressed ? DS.Shadow.pressed : DS.Shadow.raised).color,
-            radius: (isPressed ? DS.Shadow.pressed : DS.Shadow.raised).radius,
-            x: (isPressed ? DS.Shadow.pressed : DS.Shadow.raised).x,
-            y: (isPressed ? DS.Shadow.pressed : DS.Shadow.raised).y
+            color: (isDown ? DS.Shadow.pressed : DS.Shadow.raised).color,
+            radius: (isDown ? DS.Shadow.pressed : DS.Shadow.raised).radius,
+            x: (isDown ? DS.Shadow.pressed : DS.Shadow.raised).x,
+            y: (isDown ? DS.Shadow.pressed : DS.Shadow.raised).y
         )
     }
 }

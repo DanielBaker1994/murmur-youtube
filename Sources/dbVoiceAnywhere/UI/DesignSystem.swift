@@ -42,6 +42,9 @@ enum DS {
 
         /// Button caps and other molded plastic. Braun cream on silver, warm grey on black.
         static let cap = face(light: 0xE8E3D8, dark: 0x35322E)
+        /// A latched key — one that stays down to show it is the selected choice. Sunk below
+        /// the panel, so in shade on either face: clearly darker than `cap`, never tinted.
+        static let capLatched = face(light: 0xC4BEB2, dark: 0x1F1D1B)
 
         /// The hard line where two panels meet. Always the darkest value available.
         static let seam = face(light: 0x6B6862, dark: 0x000000)
@@ -161,6 +164,8 @@ enum DS {
         static let keyMinWidth: CGFloat = 52
         /// How far a key sinks when pressed.
         static let keyTravel: CGFloat = 1.5
+        /// The pip printed beside a latched key's label.
+        static let keyPip: CGFloat = 6
 
         // VU meter
         /// Total sweep of the needle, centered on vertical.

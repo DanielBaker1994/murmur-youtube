@@ -253,15 +253,9 @@ private struct DictionaryEditor: View {
             ForEach([DictionaryEntry.Kind.term, .correction], id: \.self) { candidate in
                 TransportKey(
                     title: candidate == .term ? "Term" : "Correction",
-                    isEngaged: kind == candidate,
-                    engagedColor: DS.Color.ink
+                    isLatched: kind == candidate
                 ) {
                     withAnimation(DS.Motion.panel) { kind = candidate }
-                }
-                .background {
-                    if kind == candidate {
-                        RoundedRectangle(cornerRadius: DS.Radius.control).fill(DS.Color.selection)
-                    }
                 }
             }
         }

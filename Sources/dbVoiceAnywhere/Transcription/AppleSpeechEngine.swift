@@ -84,7 +84,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
         try await analyzer.prepareToAnalyze(in: format)
 
         isPrepared = true
-        Log.speech.info("SpeechAnalyzer prepared for \(resolvedLocale.identifier)")
+        Log.speech.info("SpeechAnalyzer prepared for \(resolvedLocale.identifier, privacy: .public)")
     }
 
     func start() async throws -> AsyncThrowingStream<TranscriptionChunk, Error> {
@@ -115,14 +115,14 @@ actor AppleSpeechEngine: TranscriptionEngine {
                 chunkContinuation.yield(TranscriptionChunk(text: final, isFinal: true))
                 chunkContinuation.finish()
             } catch {
-                Log.speech.error("results stream failed: \(error.localizedDescription)")
+                Log.speech.error("results stream failed: \(error.localizedDescription, privacy: .public)")
                 chunkContinuation.finish(throwing: error)
             }
         }
 
         try await analyzer.start(inputSequence: inputStream)
         isStarted = true
-        Log.speech.info("SpeechAnalyzer started for \(self.resolvedLocale?.identifier ?? "?")")
+        Log.speech.info("SpeechAnalyzer started for \(self.resolvedLocale?.identifier ?? "?", privacy: .public)")
 
         return chunks
     }
@@ -158,7 +158,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
                 do {
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
                 } catch {
-                    Log.speech.error("finalize failed: \(error.localizedDescription)")
+                    Log.speech.error("finalize failed: \(error.localizedDescription, privacy: .public)")
                     await analyzer.cancelAndFinishNow()
                 }
             }

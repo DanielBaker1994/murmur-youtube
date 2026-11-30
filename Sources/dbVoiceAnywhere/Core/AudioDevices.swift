@@ -1,15 +1,9 @@
 import CoreAudio
 import Foundation
+import MurmurAudio
+import Observation
 
-/// A microphone CoreAudio can see right now.
-struct InputDevice: Identifiable, Hashable, Sendable {
-    let id: AudioDeviceID
-    let uid: String
-    let name: String
-    let isBluetooth: Bool
-}
-
-/// Enumerates input devices and resolves the user's preferred one.
+/// CoreAudio input enumeration.
 enum AudioDevices {
     static func inputs() -> [InputDevice] {
         var address = AudioObjectPropertyAddress(
@@ -24,13 +18,18 @@ enum AudioDevices {
         else { return [] }
 
         return ids.compactMap { id in
-            guard hasInput(id), let uid = string(id, kAudioDevicePropertyDeviceUID) else { return nil }
+            guard hasInput(id), let uid = string(id, kAudioDevicePropertyDeviceUID),
+                  // AVAudioEngine's own hidden aggregate, created while an engine runs. Not a
+                  // microphone anyone can pick, and listing it made the device list churn.
+                  !uid.hasPrefix("CADefaultDeviceAggregate")
+            else { return nil }
             let transport = uint32(id, kAudioDevicePropertyTransportType)
             return InputDevice(
                 id: id, uid: uid,
                 name: string(id, kAudioObjectPropertyName) ?? uid,
                 isBluetooth: transport == kAudioDeviceTransportTypeBluetooth
-                    || transport == kAudioDeviceTransportTypeBluetoothLE)
+                    || transport == kAudioDeviceTransportTypeBluetoothLE,
+                isBuiltIn: transport == kAudioDeviceTransportTypeBuiltIn)
         }
     }
 
@@ -45,15 +44,6 @@ enum AudioDevices {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
               id != 0 else { return nil }
         return id
-    }
-
-    /// The device capture will actually use: the preferred UID if it is plugged in,
-    /// otherwise the system default.
-    static func resolve(preferredUID: String) -> InputDevice? {
-        let all = inputs()
-        if !preferredUID.isEmpty, let match = all.first(where: { $0.uid == preferredUID }) { return match }
-        let fallback = defaultInputID()
-        return all.first { $0.id == fallback }
     }
 
     private static func hasInput(_ id: AudioDeviceID) -> Bool {
@@ -89,5 +79,94 @@ enum AudioDevices {
         var size = UInt32(MemoryLayout<UInt32>.size)
         _ = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value)
         return value
+    }
+}
+
+/// The live microphone picture, the way System Settings ▸ Sound ▸ Input shows it: the device
+/// list and the default input, updated as soon as CoreAudio reports a change. Also carries
+/// what the last capture used and what went wrong, so Settings can say so in words.
+@MainActor
+@Observable
+final class MicrophoneMonitor {
+    static let shared = MicrophoneMonitor()
+
+    private(set) var devices: [InputDevice] = []
+    private(set) var defaultID: AudioDeviceID?
+
+    /// The device the most recent capture opened.
+    var inUse: InputDevice?
+    /// Why the most recent dictation got no audio, in words; cleared by one that worked.
+    var problem: String?
+    /// The built-in mic standing in for a Bluetooth default that delivered nothing. Cleared
+    /// when the default input or the device list changes, so the headset gets another try.
+    var bluetoothFallback: InputDevice?
+
+    /// Called after any device change. The capture uses it to drop an engine built for a
+    /// device or format that no longer applies.
+    var onChange: (() -> Void)?
+
+    var defaultDevice: InputDevice? { devices.first { $0.id == defaultID } }
+
+    /// The device to bind to, or `nil` to follow the system default.
+    func binding(preferredUID: String) -> InputDevice? {
+        InputRouting.binding(
+            preferredUID: preferredUID, devices: devices, defaultID: defaultID,
+            bluetoothFallback: bluetoothFallback)
+    }
+
+    func effective(binding: InputDevice?) -> InputDevice? {
+        InputRouting.effective(binding: binding, devices: devices, defaultID: defaultID)
+    }
+
+    private init() {
+        refresh()
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, .main
+            ) { [weak self] _, _ in
+                Task { @MainActor in self?.devicesChanged() }
+            }
+            if status != noErr { Log.audio.error("could not watch audio devices: \(status)") }
+        }
+    }
+
+    private func devicesChanged() {
+        let oldDefault = defaultID
+        let oldUIDs = devices.map(\.uid)
+        refresh()
+        guard defaultID != oldDefault || devices.map(\.uid) != oldUIDs else { return }
+        Log.audio.info("input devices changed; default is now \(self.defaultDevice?.name ?? "none", privacy: .public), \(self.devices.count) input(s)")
+        // Only a new default input earns the headset another try. Starting an engine can
+        // itself ripple the device list, and that must not undo the fallback it just made.
+        if defaultID != oldDefault || bluetoothFallback.map({ !devices.contains($0) }) == true {
+            bluetoothFallback = nil
+        }
+        onChange?()
+    }
+
+    private func refresh() {
+        devices = AudioDevices.inputs()
+        defaultID = AudioDevices.defaultInputID()
+    }
+}
+
+extension MicrophoneMonitor {
+    /// Which microphone the next dictation will open, and why, in one line.
+    func summary(preferredUID: String) -> String {
+        let binding = binding(preferredUID: preferredUID)
+        guard let device = effective(binding: binding) else { return "No microphone found" }
+        if !preferredUID.isEmpty {
+            return binding?.uid == preferredUID
+                ? "\(device.name), chosen in Settings"
+                : "\(device.name), the system default (the chosen mic is not connected)"
+        }
+        if binding != nil {
+            return "\(device.name), standing in for \(defaultDevice?.name ?? "the default"), which sent no audio"
+        }
+        return "\(device.name), the system default"
     }
 }

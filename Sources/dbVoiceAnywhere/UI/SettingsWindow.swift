@@ -1,3 +1,4 @@
+import MurmurAudio
 import SwiftUI
 
 /// Settings — hotkey and model, per the brief. Opens on ⌘, via the standard `Settings` scene,
@@ -5,8 +6,7 @@ import SwiftUI
 struct SettingsWindow: View {
     @Bindable var controller: DictationController
     @State private var settings = Settings.shared
-    @State private var devices: [InputDevice] = AudioDevices.inputs()
-    @State private var active: InputDevice? = AudioDevices.resolve(preferredUID: Settings.preferredInputUID)
+    @State private var mics = MicrophoneMonitor.shared
 
     var body: some View {
         ZStack {
@@ -18,17 +18,10 @@ struct SettingsWindow: View {
                         ForEach(PushToTalkKey.allCases, id: \.self) { key in
                             TransportKey(
                                 title: key.displayName,
-                                isEngaged: settings.pushToTalkKey == key,
-                                engagedColor: DS.Color.ink
+                                isLatched: settings.pushToTalkKey == key
                             ) {
                                 settings.pushToTalkKey = key
                                 controller.reloadHotkey()
-                            }
-                            .background {
-                                if settings.pushToTalkKey == key {
-                                    RoundedRectangle(cornerRadius: DS.Radius.control)
-                                        .fill(DS.Color.selection)
-                                }
                             }
                         }
                     }
@@ -37,20 +30,18 @@ struct SettingsWindow: View {
                 }
 
                 panel(label: "Microphone") {
-                    microphoneRow(title: "System default", uid: "")
-                    ForEach(devices) { device in
+                    microphoneRow(
+                        title: "System default" + (mics.defaultDevice.map { " · \($0.name)" } ?? ""),
+                        uid: "")
+                    ForEach(mics.devices) { device in
                         microphoneRow(
-                            title: device.name + (device.isBluetooth ? " (Bluetooth)" : ""),
+                            title: device.name + (device.isBluetooth ? " · Bluetooth" : ""),
                             uid: device.uid)
                     }
-                    HStack(spacing: DS.Space.snug) {
-                        TransportKey(title: "Refresh", isEngaged: false, engagedColor: DS.Color.ink) {
-                            refreshDevices()
-                        }
-                    }
-                    note("Using: \(active?.name ?? "no input found"). A forced device that is "
-                        + "unplugged falls back to the system default. If AirPods stay silent, "
-                        + "force the Mac's built-in mic here.")
+                    MicrophoneStatus(mics: mics, preferredUID: settings.preferredInputUID)
+                    note("The list follows System Settings ▸ Sound ▸ Input as devices come and "
+                        + "go. A Bluetooth mic that sends no audio is swapped for the built-in "
+                        + "one automatically. A change applies from the next hold.")
                 }
 
                 panel(label: "Model") {
@@ -58,16 +49,9 @@ struct SettingsWindow: View {
                         ForEach(SpeechEngineChoice.allCases, id: \.self) { choice in
                             TransportKey(
                                 title: "Apple",
-                                isEngaged: settings.engine == choice,
-                                engagedColor: DS.Color.ink
+                                isLatched: settings.engine == choice
                             ) {
                                 settings.engine = choice
-                            }
-                            .background {
-                                if settings.engine == choice {
-                                    RoundedRectangle(cornerRadius: DS.Radius.control)
-                                        .fill(DS.Color.selection)
-                                }
                             }
                         }
                     }
@@ -96,22 +80,13 @@ struct SettingsWindow: View {
     private func microphoneRow(title: String, uid: String) -> some View {
         TransportKey(
             title: title,
-            isEngaged: settings.preferredInputUID == uid,
-            engagedColor: DS.Color.ink
+            isLatched: settings.preferredInputUID == uid
         ) {
             settings.preferredInputUID = uid
-            refreshDevices()
+            // A new choice deserves a fresh start, not the last device's complaint.
+            mics.problem = nil
+            mics.bluetoothFallback = nil
         }
-        .background {
-            if settings.preferredInputUID == uid {
-                RoundedRectangle(cornerRadius: DS.Radius.control).fill(DS.Color.selection)
-            }
-        }
-    }
-
-    private func refreshDevices() {
-        devices = AudioDevices.inputs()
-        active = AudioDevices.resolve(preferredUID: settings.preferredInputUID)
     }
 
     private func panel<Content: View>(
@@ -132,5 +107,31 @@ struct SettingsWindow: View {
             .font(DS.Font.label)
             .foregroundStyle(DS.Color.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Which mic the next dictation uses and why, plus the last problem in words, if any.
+/// Shared by Settings and the menu bar so the two always say the same thing.
+struct MicrophoneStatus: View {
+    let mics: MicrophoneMonitor
+    let preferredUID: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.tight) {
+            Text("Next dictation: \(mics.summary(preferredUID: preferredUID))")
+                .font(DS.Font.label)
+                .foregroundStyle(DS.Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem = mics.problem {
+                Label {
+                    Text(problem)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(DS.Font.label)
+                .foregroundStyle(DS.Color.ink)
+            }
+        }
     }
 }

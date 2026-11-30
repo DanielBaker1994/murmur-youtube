@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RunLog.regenerate()
 
         observeState()
-        Log.app.info("dbVoiceAnywhere ready — hold \(Settings.shared.pushToTalkKey.displayName) to dictate")
+        Log.app.info("dbVoiceAnywhere ready — hold \(Settings.shared.pushToTalkKey.displayName, privacy: .public) to dictate")
     }
 
     /// `dbvoiceanywhere://clear` and `dbvoiceanywhere://show`, used by the legacy HTML dashboard and
@@ -175,17 +175,10 @@ private struct MenuContent: View {
                     ForEach(PushToTalkKey.allCases, id: \.self) { key in
                         TransportKey(
                             title: key.displayName,
-                            isEngaged: settings.pushToTalkKey == key,
-                            engagedColor: DS.Color.ink
+                            isLatched: settings.pushToTalkKey == key
                         ) {
                             settings.pushToTalkKey = key
                             controller.reloadHotkey()
-                        }
-                        .background {
-                            if settings.pushToTalkKey == key {
-                                RoundedRectangle(cornerRadius: DS.Radius.control)
-                                    .fill(DS.Color.selection)
-                            }
                         }
                     }
                 }
@@ -209,6 +202,14 @@ private struct MenuContent: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(BrushedPanel())
 
+            VStack(alignment: .leading, spacing: DS.Space.snug) {
+                Silkscreen(text: "Microphone")
+                MicrophoneStatus(mics: MicrophoneMonitor.shared, preferredUID: settings.preferredInputUID)
+            }
+            .padding(DS.Space.base)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrushedPanel())
+
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 if !Permissions.hasAccessibility {
                     MenuRow(title: "Grant Accessibility…") { Permissions.openAccessibilitySettings() }
@@ -216,6 +217,18 @@ private struct MenuContent: View {
                 if !Permissions.hasMicrophone {
                     MenuRow(title: "Grant Microphone…") { Permissions.openMicrophoneSettings() }
                 }
+                // Writes this run's log to a file and opens it in Console, so "what went wrong"
+                // is one click away instead of a `log show` predicate.
+                MenuRow(title: "Show Log…", shortcut: "L") {
+                    dismiss()
+                    LogExport.show()
+                }
+                .keyboardShortcut("l")
+                Text(LogExport.displayPath)
+                    .font(DS.Font.caption)
+                    .foregroundStyle(DS.Color.inkSecondary)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, DS.Space.snug)
                 MenuRow(title: "Quit dbVoiceAnywhere", shortcut: "Q") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
             }
