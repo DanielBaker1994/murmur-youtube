@@ -121,7 +121,8 @@ install: app
 clean:
 	@rm -rf .build "$(STAGE)" "$(SCRATCH)"
 
-# Publish THE release: one per app, tag `latest`, every older release deleted.
+# Publish THE release: one per app (tag r<commits>-<sha>), created FIRST and then every
+# older release deleted, so .../releases/latest/download/<zip> never 404s mid-release.
 # Rule: run after every change pushed to main (AGENTS.md). Built + signed HERE with the
 # stable cert, so other Macs keep their privacy grants across updates
 # (~/.dotfiles apps/apps-update.sh installs it).
@@ -130,8 +131,10 @@ release:
 	@git push -q origin HEAD
 	@$(MAKE) --no-print-directory app
 	@rm -f "$(STAGE)/dbVoiceAnywhere.zip" && ditto -c -k --norsrc --keepParent "$(BUNDLE)" "$(STAGE)/dbVoiceAnywhere.zip"
-	@for t in $$(gh release list --limit 100 --json tagName -q '.[].tagName'); do gh release delete "$$t" -y --cleanup-tag; done
-	@gh release create latest "$(STAGE)/dbVoiceAnywhere.zip" --target "$$(git rev-parse HEAD)" --latest \
-	  --title "dbVoiceAnywhere $$(git rev-parse --short HEAD)" \
-	  --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: apps-update (~/.dotfiles)."
+	@tag="r$$(git rev-list --count HEAD)-$$(git rev-parse --short HEAD)"; \
+	  if gh release view "$$tag" >/dev/null 2>&1; then gh release upload "$$tag" "$(STAGE)/dbVoiceAnywhere.zip" --clobber; else \
+	  gh release create "$$tag" "$(STAGE)/dbVoiceAnywhere.zip" --target "$$(git rev-parse HEAD)" --latest \
+	    --title "dbVoiceAnywhere $$(git rev-parse --short HEAD)" \
+	    --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: apps-update (~/.dotfiles)."; fi && \
+	  for t in $$(gh release list --limit 100 --json tagName -q '.[].tagName'); do [ "$$t" = "$$tag" ] || gh release delete "$$t" -y --cleanup-tag; done
 	@echo "released dbVoiceAnywhere $$(git rev-parse --short HEAD)"
