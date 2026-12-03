@@ -30,7 +30,7 @@ the same key both record, and whichever injects text will fight the other.
 ## Quick start
 
 ```bash
-make install     # builds, bundles, signs, zips, installs it with apps-update (~/.dotfiles)
+make install     # builds, bundles, signs, zips, installs it with ~/.dotfiles/setup.sh apps
 ```
 
 Then grant two permissions — neither is optional, and neither can be requested silently:

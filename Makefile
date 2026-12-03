@@ -109,13 +109,13 @@ run: app
 	@open "$(BUNDLE)"
 
 ## Builds the same zip `make release` publishes and installs it the way every Mac does:
-## apps-update (~/.dotfiles) — stop, swap /Applications, launch, permission panes if needed.
+## ~/.dotfiles/setup.sh apps — stop, swap /Applications, launch, permission panes if needed.
 ZIP := $(STAGE)/dbVoiceAnywhere.zip
 zip: app
 	@rm -f "$(ZIP)" && ditto -c -k --norsrc --keepParent "$(BUNDLE)" "$(ZIP)"
 
 install: zip
-	@$(HOME)/.dotfiles/apps/apps-update.sh "$(ZIP)"
+	@$(HOME)/.dotfiles/setup.sh apps "$(ZIP)"
 
 clean:
 	@rm -rf .build "$(STAGE)" "$(SCRATCH)"
@@ -124,7 +124,7 @@ clean:
 # older release deleted, so .../releases/latest/download/<zip> never 404s mid-release.
 # Rule: run after every change pushed to main (AGENTS.md). Built + signed HERE with the
 # stable cert, so other Macs keep their privacy grants across updates
-# (~/.dotfiles apps/apps-update.sh installs it).
+# (~/.dotfiles/setup.sh apps installs it).
 release:
 	@git diff --quiet HEAD || { echo "release: commit your changes first"; exit 1; }
 	@git push -q origin HEAD
@@ -133,6 +133,6 @@ release:
 	  if gh release view "$$tag" >/dev/null 2>&1; then gh release upload "$$tag" "$(ZIP)" --clobber; else \
 	  gh release create "$$tag" "$(ZIP)" --target "$$(git rev-parse HEAD)" --latest \
 	    --title "dbVoiceAnywhere $$(git rev-parse --short HEAD)" \
-	    --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: apps-update (~/.dotfiles)."; fi && \
+	    --notes "Built $$(date '+%Y-%m-%d %H:%M %Z') from $$(git rev-parse HEAD). Install/update: ~/.dotfiles/setup.sh apps."; fi && \
 	  for t in $$(gh release list --limit 100 --json tagName -q '.[].tagName'); do [ "$$t" = "$$tag" ] || gh release delete "$$t" -y --cleanup-tag; done
 	@echo "released dbVoiceAnywhere $$(git rev-parse --short HEAD)"
