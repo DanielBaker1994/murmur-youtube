@@ -2,7 +2,7 @@
 # shellcheck disable=SC2088  # "~/..." in messages is display text
 # setup.sh: dbVoiceAnywhere's machine steps; ships as dbVoiceAnywhere.app/Contents/Resources/setup.sh (~/.dotfiles/CONVENTIONS.md).
 #   setup.sh install|check|permissions|stop|logs|uninstall   (~/.dotfiles/setup.sh apps runs install + permissions)
-#   DRY=1 setup.sh install   print the commands only.  Settings (UserDefaults) and logs (~/Library/Logs/dbVoiceAnywhere) are kept.
+#   DRY=1 setup.sh install   print the commands only.  Settings (~/external/murmur.toml) and logs are kept.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"   # dbVoiceAnywhere.app/Contents/Resources, or the repo's Resources/
 APP="/Applications/dbVoiceAnywhere.app"
@@ -56,7 +56,7 @@ uninstall() {
     stop
     [ -e "$APP" ] && run sudo rm -rf "$APP"
     try tccutil reset All "$BUNDLE_ID"
-    echo "Kept: settings (defaults read $BUNDLE_ID) and logs (~/Library/Logs/dbVoiceAnywhere)"
+    echo "Kept: settings (~/external/murmur.toml) and logs (~/Library/Logs/dbVoiceAnywhere)"
 }
 
 case "${1:-}" in

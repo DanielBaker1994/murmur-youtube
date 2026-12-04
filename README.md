@@ -76,7 +76,8 @@ Other targets: `make app` (bundle only), `make run` (run in place), `make clean`
 | Path | What |
 |---|---|
 | `/Applications/dbVoiceAnywhere.app` | the app; `Contents/Resources/setup.sh install\|check\|permissions\|stop\|logs\|uninstall` are its machine steps |
-| `defaults read ai.pivotstudio.dbvoiceanywhere` | settings (push-to-talk key, window frames…), changed in the Settings window |
+| `~/external/murmur.toml` | your settings (push-to-talk key, engine, cleanup, sound, microphone): written by the Settings window, hand edits read at launch |
+| `defaults read ai.pivotstudio.dbvoiceanywhere` | window positions only (macOS keeps those) |
 | `~/Library/Application Support/dbVoiceAnywhere/dictionary.txt` | your custom words |
 | `~/Library/Application Support/dbVoiceAnywhere/runs.jsonl`, `dashboard.html` | dictation history and its dashboard |
 | `~/Library/Logs/dbVoiceAnywhere/dbVoiceAnywhere.log` | log (`~/.dotfiles/setup.sh logs murmur`) |
