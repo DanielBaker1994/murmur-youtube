@@ -69,11 +69,9 @@ cp shared/dictionary-test-vectors.json Tests/MurmurDictionaryTests/
 omits it; everything else, including the whole UI suite, builds and tests on macOS in about
 half a second.
 
-**`swift build` fails with "input file was modified during the build."** The repo lives in an
-iCloud-synced folder and the sync engine touches files mid-compile. **Always build with
-`make`**, which uses `--scratch-path` outside the synced tree. A bare `swift build` also
-writes a `.build/` directory into iCloud, which makes every subsequent build minutes slower.
-If you see this error, wait a few seconds and retry.
+**`swift build` fails with "input file was modified during the build."** The repo is at
+`~/src/murmur-youtube` (not synced any more), but **always build with `make`**: it keeps
+`--scratch-path` in `~/Library/Caches` and applies the SDK macro-plugin workaround.
 
 **A bare `swift build` or `swift test` also fails with "plugin for module 'SwiftUIMacros'
 not found" on a CommandLineTools-only Mac.** The macOS 27 SDK declares `@State` as an
@@ -144,8 +142,7 @@ engine on `AVAudioEngineConfigurationChange`; that is what keeps a capture alive
 AirPods profile switch. `CADefaultDeviceAggregate-*` is AVAudioEngine's own hidden device and
 is filtered out of the list.
 
-**Don't run the `.app` from the repo folder.** It's iCloud-synced and the sync engine can
-corrupt the signature. `make install` puts the running copy in `/Applications`.
+**Don't run the `.app` from the repo folder.** `make install` puts the running copy in `/Applications`.
 
 ---
 

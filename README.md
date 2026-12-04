@@ -64,9 +64,8 @@ Always pass the bundle ID. A bare `tccutil reset Accessibility` wipes **every** 
 machine. Then quit System Settings entirely (⌘Q) before reopening — that pane caches its
 list and will otherwise show the row you just deleted.
 
-> **Keep the build out of iCloud.** `~/Desktop` and `~/Documents` are file-provider synced
-> on this machine; the sync engine can materialize/dematerialize files inside an `.app` and
-> corrupt its signature. `make install` puts the running copy in `/Applications`.
+> **Keep the build out of synced folders** (`~/Desktop`, `~/Documents`): the sync engine can
+> corrupt an `.app` signature. The repo lives at `~/src/murmur-youtube`; `make install` puts the running copy in `/Applications`.
 
 Other targets: `make app` (bundle only), `make run` (run in place), `make clean`.
 
