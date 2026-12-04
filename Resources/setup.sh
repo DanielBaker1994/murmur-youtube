@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2088  # "~/..." in messages is display text
 # setup.sh: dbVoiceAnywhere's machine steps; ships as dbVoiceAnywhere.app/Contents/Resources/setup.sh (~/.dotfiles/CONVENTIONS.md).
-#   setup.sh install|check|permissions|stop|uninstall   (~/.dotfiles/setup.sh apps runs install + permissions)
+#   setup.sh install|check|permissions|stop|logs|uninstall   (~/.dotfiles/setup.sh apps runs install + permissions)
 #   DRY=1 setup.sh install   print the commands only.  Settings (UserDefaults) and logs (~/Library/Logs/dbVoiceAnywhere) are kept.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"   # dbVoiceAnywhere.app/Contents/Resources, or the repo's Resources/
@@ -50,6 +50,8 @@ permissions() {
 
 stop() { try pkill -f "$APP/Contents/MacOS/"; }
 
+logs() { echo "$HOME/Library/Logs/dbVoiceAnywhere/dbVoiceAnywhere.log"; }
+
 uninstall() {
     stop
     [ -e "$APP" ] && run sudo rm -rf "$APP"
@@ -62,6 +64,7 @@ case "${1:-}" in
     check) check ;;
     permissions) permissions ;;
     stop) stop ;;
+    logs) logs ;;
     uninstall) uninstall ;;
     *) sed -n '3,5p' "$0" >&2; exit 2 ;;
 esac

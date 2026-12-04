@@ -77,6 +77,8 @@ app: build
 	@mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources"
 	@cp $(BUILD) "$(CONTENTS)/MacOS/$(EXEC)"
 	@cp Resources/Info.plist "$(CONTENTS)/Info.plist"
+	@# version = 1.0.<commits> (same scheme as bansho/twigly; setup.sh apps checks the new build landed)
+	@v=1.0.$$(git rev-list --count HEAD); /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$v" -c "Set :CFBundleVersion $$v" "$(CONTENTS)/Info.plist"
 	@if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$(CONTENTS)/Resources/"; fi
 	@# The photo rotation behind the dictation HUD. Optional — the HUD falls back to plain
 	@# material if the folder is absent, so a missing file is not a build failure.

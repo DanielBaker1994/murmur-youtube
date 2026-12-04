@@ -71,6 +71,18 @@ Other targets: `make app` (bundle only), `make run` (run in place), `make clean`
 
 ---
 
+## Paths (everything outside this repo)
+
+| Path | What |
+|---|---|
+| `/Applications/dbVoiceAnywhere.app` | the app; `Contents/Resources/setup.sh install\|check\|permissions\|stop\|logs\|uninstall` are its machine steps |
+| `defaults read ai.pivotstudio.dbvoiceanywhere` | settings (push-to-talk key, window frames…), changed in the Settings window |
+| `~/Library/Application Support/dbVoiceAnywhere/dictionary.txt` | your custom words |
+| `~/Library/Application Support/dbVoiceAnywhere/runs.jsonl`, `dashboard.html` | dictation history and its dashboard |
+| `~/Library/Logs/dbVoiceAnywhere/dbVoiceAnywhere.log` | log (`~/.dotfiles/setup.sh logs murmur`) |
+| `~/Library/Application Support/FluidAudio/Models/` | the speech model, downloaded on first use |
+| `~/Library/Caches/dbVoiceAnywhereBuild/` | build output of `make` (developers only) |
+
 ## Architecture
 
 ```
