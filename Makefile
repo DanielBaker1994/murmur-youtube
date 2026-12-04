@@ -81,6 +81,7 @@ app: build
 	@# The photo rotation behind the dictation HUD. Optional — the HUD falls back to plain
 	@# material if the folder is absent, so a missing file is not a build failure.
 	@if [ -d Resources/DailyPhoto ]; then cp -R Resources/DailyPhoto "$(CONTENTS)/Resources/"; fi
+	@cp Resources/setup.sh "$(CONTENTS)/Resources/setup.sh"   # install hook run by ~/.dotfiles/setup.sh apps
 	@printf 'APPL????' > "$(CONTENTS)/PkgInfo"
 	@# Belt and braces: the staging dir isn't synced, but the copied binary can still carry
 	@# xattrs inherited from the synced .build directory.
