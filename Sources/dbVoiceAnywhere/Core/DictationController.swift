@@ -90,6 +90,10 @@ final class DictationController {
         var healthTask: Task<Void, Never>?
         /// The one automatic retry on a dead microphone has been spent.
         var recovered = false
+        /// Started by the push-to-talk key (not the Record button), so it ends when the key is up.
+        var heldByKey = false
+        /// Ends the hold if the key is physically up, or the hold runs past `maxHold`.
+        var holdWatch: Task<Void, Never>?
 
         init() {
             // Unbounded on purpose. The microphone starts on key-down, before the engine
@@ -139,7 +143,7 @@ final class DictationController {
     @discardableResult
     func activate() -> Bool {
         hotkey.key = Settings.shared.pushToTalkKey
-        hotkey.onPress = { [weak self] in self?.beginDictation() }
+        hotkey.onPress = { [weak self] in self?.beginDictation(byKey: true) }
         hotkey.onRelease = { [weak self] in self?.endDictation() }
         MicrophoneMonitor.shared.onChange = { [weak self] in self?.capture.invalidate() }
         capture.onConfigurationChange = { [weak self] in
@@ -165,7 +169,7 @@ final class DictationController {
 
     /// Starts a recording from the Record button rather than the hotkey.
     func startButtonRecording() {
-        beginDictation()
+        beginDictation(byKey: false)
     }
 
     func stopButtonRecording() {
@@ -207,7 +211,7 @@ final class DictationController {
 
     // MARK: - Dictation
 
-    private func beginDictation() {
+    private func beginDictation(byKey: Bool) {
         // A press while an error is showing starts a new dictation. Ignoring it, as this
         // once did for the error's three seconds, reads as "the key needs pressing twice".
         switch state {
@@ -218,7 +222,9 @@ final class DictationController {
         // A new utterance. Anything still running for an older one stands down at its next
         // check, because it no longer owns `utterance`.
         let mine = Utterance()
+        mine.heldByKey = byKey
         utterance = mine
+        watchHold(mine)
         capture.resetBufferCount()
 
         state = .starting
@@ -273,6 +279,53 @@ final class DictationController {
         if case .starting = state {
             state = .listening
             if Settings.shared.soundEnabled { NSSound(named: "Tink")?.play() }
+        }
+    }
+
+    // MARK: - Stuck-hold backstop
+
+    /// How long the key may be physically up while we still think it's held.
+    private static let keyUpGrace: Duration = .seconds(1)
+    /// The longest hold. Past this the utterance is transcribed and typed as if released,
+    /// so a hold that never ends still delivers its text instead of hanging.
+    private static let maxHold: Duration = .seconds(300)
+
+    /// The controller's own check that a hold is still real, independent of the event tap.
+    ///
+    /// Reported from the field: the HUD stays up "listening", the key does nothing, and only
+    /// killing the app recovers. Whatever loses the release (a tap disabled or re-armed at
+    /// the wrong moment, secure input, a key-up delivered while the state was elsewhere),
+    /// this reads the hardware key state directly and ends the hold itself.
+    private func watchHold(_ mine: Utterance) {
+        mine.holdWatch = Task { @MainActor [weak self] in
+            let began = ContinuousClock.now
+            var upSince: ContinuousClock.Instant?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, self.utterance === mine else { return }
+                switch self.state {
+                case .starting, .listening: break
+                case .idle, .finishing, .error: return
+                }
+                let now = ContinuousClock.now
+                if now - began >= Self.maxHold {
+                    Log.app.error("hold exceeded \(Int(Self.maxHold.components.seconds), privacy: .public)s; finishing it")
+                    self.endDictation()
+                    return
+                }
+                guard mine.heldByKey else { continue }
+                if self.hotkey.keyIsDown {
+                    upSince = nil
+                } else if let up = upSince {
+                    if now - up >= Self.keyUpGrace {
+                        Log.hotkey.error("key is up but still \(String(describing: self.state), privacy: .public); finishing the hold")
+                        self.endDictation()
+                        return
+                    }
+                } else {
+                    upSince = now
+                }
+            }
         }
     }
 
@@ -553,6 +606,7 @@ final class DictationController {
     /// Stops everything an abandoned utterance owns. Its engine is finished off the main
     /// actor so a wedged analyzer can't hold up the caller.
     private func tearDown(_ mine: Utterance) {
+        mine.holdWatch?.cancel()
         mine.healthTask?.cancel()
         mine.startTask?.cancel()
         mine.audioContinuation.finish()

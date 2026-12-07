@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // from flashing an icon before this line runs; this keeps a bare `swift run` (no
         // bundle, so no plist) behaving the same way.
         NSApp.setActivationPolicy(.accessory)
+        LogExport.start()
+        HangWatchdog.shared.start()
 
         hud = HUDPanel(controller: controller)
 

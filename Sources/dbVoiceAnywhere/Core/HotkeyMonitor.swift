@@ -165,7 +165,7 @@ final class HotkeyMonitor {
 
     /// The hardware's view of the key, independent of what the tap has or hasn't seen.
     /// `hidSystemState`, because a consumed event never reaches the session state.
-    private var keyIsDown: Bool {
+    var keyIsDown: Bool {
         CGEventSource.flagsState(.hidSystemState).contains(key.flag)
     }
 
