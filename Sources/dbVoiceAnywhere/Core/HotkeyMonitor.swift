@@ -139,7 +139,7 @@ final class HotkeyMonitor {
 
         let nowPressed = flags.contains(key.flag)
         guard nowPressed != isPressed else { return false }
-        transition(to: nowPressed)
+        transition(to: nowPressed, source: "event tap")
         return key.shouldConsumeEvent
     }
 
@@ -151,8 +151,9 @@ final class HotkeyMonitor {
     /// system, macOS disables the tap for being slow, and the key-up is never seen. Then the
     /// next press is ignored as "already down" and only the release after it stops the
     /// recording. The main queue is FIFO, so press and release still arrive in order.
-    private func transition(to pressed: Bool) {
+    private func transition(to pressed: Bool, source: String) {
         isPressed = pressed
+        Log.hotkey.info("\(pressed ? "press" : "release", privacy: .public) via \(source, privacy: .public)")
         if pressed {
             startReleaseWatch()
             DispatchQueue.main.async { [weak self] in self?.onPress?() }
@@ -173,7 +174,7 @@ final class HotkeyMonitor {
         let down = keyIsDown
         guard down != isPressed else { return }
         Log.hotkey.error("missed a \(down ? "press" : "release", privacy: .public) of \(self.key.displayName, privacy: .public); recovering")
-        transition(to: down)
+        transition(to: down, source: "hardware poll")
     }
 
     private func startReleaseWatch() {

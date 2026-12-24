@@ -144,7 +144,7 @@ final class DictationController {
     func activate() -> Bool {
         hotkey.key = Settings.shared.pushToTalkKey
         hotkey.onPress = { [weak self] in self?.beginDictation(byKey: true) }
-        hotkey.onRelease = { [weak self] in self?.endDictation() }
+        hotkey.onRelease = { [weak self] in self?.endDictation(.keyReleased) }
         MicrophoneMonitor.shared.onChange = { [weak self] in self?.capture.invalidate() }
         capture.onConfigurationChange = { [weak self] in
             Task { @MainActor in self?.configurationChangedMidCapture() }
@@ -155,7 +155,7 @@ final class DictationController {
 
     func deactivate() {
         hotkey.stop()
-        cancelDictation()
+        cancelDictation(reason: "deactivated")
     }
 
     /// Re-arms the tap after the user picks a different push-to-talk key.
@@ -173,7 +173,7 @@ final class DictationController {
     }
 
     func stopButtonRecording() {
-        endDictation()
+        endDictation(.recordButton)
     }
 
     // MARK: - Warm-up
@@ -310,7 +310,7 @@ final class DictationController {
                 let now = ContinuousClock.now
                 if now - began >= Self.maxHold {
                     Log.app.error("hold exceeded \(Int(Self.maxHold.components.seconds), privacy: .public)s; finishing it")
-                    self.endDictation()
+                    self.endDictation(.maxHold)
                     return
                 }
                 guard mine.heldByKey else { continue }
@@ -319,7 +319,7 @@ final class DictationController {
                 } else if let up = upSince {
                     if now - up >= Self.keyUpGrace {
                         Log.hotkey.error("key is up but still \(String(describing: self.state), privacy: .public); finishing the hold")
-                        self.endDictation()
+                        self.endDictation(.keyUpBackstop)
                         return
                     }
                 } else {
@@ -482,7 +482,15 @@ final class DictationController {
         }
     }
 
-    private func endDictation() {
+    /// Why a hold ended; logged once per hold so a log says who ended it.
+    private enum EndReason: String {
+        case keyReleased = "key released"
+        case recordButton = "Record button"
+        case keyUpBackstop = "key-up backstop"
+        case maxHold = "max hold"
+    }
+
+    private func endDictation(_ reason: EndReason) {
         // `.finishing` is "active", so without this a second press during processing would
         // run the whole tail again and paste the same utterance twice. The window is wide:
         // the hang-over, the engine's final pass and smart cleanup's up-to-4s all sit in it.
@@ -494,9 +502,10 @@ final class DictationController {
         // opens on key-down, so this measures the hold, not how long the engine took to
         // come up — a release before the engine is ready no longer throws the audio away.
         let held = mine.captureStarted ? Date().timeIntervalSince(capture.startedAt) : 0
+        Log.app.info("hold ended: \(reason.rawValue, privacy: .public), held \(String(format: "%.2f", held), privacy: .public)s, \(self.capture.bufferCount, privacy: .public) buffers")
         guard capture.bufferCount >= 2 else {
             // Held long enough to have said something, yet the device delivered nothing.
-            if held > 0.7 { reportDeadInput(.noBuffers) } else { cancelDictation() }
+            if held > 0.7 { reportDeadInput(.noBuffers) } else { cancelDictation(reason: "flick, \(capture.bufferCount) buffers") }
             return
         }
         // Buffers arrived but every sample was digital zero: connected, producing no sound.
@@ -523,7 +532,7 @@ final class DictationController {
                   case .finishing = self.state
             else { return }
             Log.app.error("dictation finish exceeded \(Int(deadline), privacy: .public)s; dropping back to idle")
-            self.cancelDictation()
+            self.cancelDictation(reason: "finish watchdog")
         }
         finishWatchdog = watchdog
 
@@ -589,7 +598,8 @@ final class DictationController {
         warmUp()
     }
 
-    private func cancelDictation() {
+    private func cancelDictation(reason: String) {
+        Log.app.info("hold cancelled: \(reason, privacy: .public)")
         let mine = utterance
         utterance = nil
         finishWatchdog?.cancel()
@@ -648,7 +658,7 @@ final class DictationController {
     }
 
     private func fail(_ message: String) {
-        Log.app.error("\(message, privacy: .public)")
+        Log.app.error("dictation failed: \(message, privacy: .public)")
         let mine = utterance
         utterance = nil
         finishWatchdog?.cancel()

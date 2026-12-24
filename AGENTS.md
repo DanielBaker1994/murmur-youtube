@@ -129,6 +129,12 @@ Settings entirely (⌘Q) before reopening; the Privacy pane caches its list.
 **Show Log…** writes this run's log to `~/Library/Logs/dbVoiceAnywhere/` and opens it in Console;
 ask for that file first when something fails on another Mac.
 
+**The hang watchdog counts missed pings, never subtracts clocks** (`MurmurWatchdog`): one ping
+outstanding, relaunch after 10 consecutive misses (~20s). A clock difference across threads wrapped
+once and relaunched a healthy app 254 times in a day. Every hold logs why it began and ended:
+`press/release via event tap|hardware poll`, `hold ended: <reason>, held Ns, N buffers`,
+`hold cancelled: <reason>`, `dictation failed: <reason>`. Never log transcript text.
+
 **Never do slow work inside the hotkey's event-tap callback.** `HotkeyMonitor` hands press and
 release to the main queue on purpose. Opening a Bluetooth mic takes seconds; done inline, macOS
 disables the tap and the key-up is lost ("release doesn't stop, press twice"). The tap also
