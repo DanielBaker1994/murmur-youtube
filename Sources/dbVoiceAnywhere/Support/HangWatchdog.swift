@@ -1,4 +1,5 @@
 import Foundation
+import MurmurWatchdog
 
 /// Relaunches the app when the main thread stops answering.
 ///
@@ -8,24 +9,22 @@ import Foundation
 /// can run. This checks from a background queue and does what the owner would do by hand:
 /// quit and start again.
 ///
-/// The clock is uptime, which stands still while the Mac sleeps, so waking up is not a hang.
+/// It counts missed pings (see `HangDetector`) and never subtracts clocks: a later answer
+/// stored between two reads once wrapped the difference and killed a healthy app.
 final class HangWatchdog: @unchecked Sendable {
     static let shared = HangWatchdog()
 
-    /// No legitimate main-thread job comes near this: the slow work is all async.
-    private static let limit: UInt64 = 20 * NSEC_PER_SEC
     private static let interval: Double = 2
 
     private let queue = DispatchQueue(label: "ai.pivotstudio.dbvoiceanywhere.hang-watchdog", qos: .utility)
-    private let lock = NSLock()
-    private var lastAnswer = DispatchTime.now().uptimeNanoseconds
+    /// 10 missed checks at 2s: no legitimate main-thread job comes near it, the slow work is async.
+    private let detector = HangDetector(limit: 10)
     private var timer: DispatchSourceTimer?
     private var relaunching = false
 
     func start() {
         queue.async { [self] in
             guard timer == nil else { return }
-            lock.withLock { lastAnswer = DispatchTime.now().uptimeNanoseconds }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval)
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -36,14 +35,18 @@ final class HangWatchdog: @unchecked Sendable {
 
     /// On `queue`.
     private func tick() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.lock.withLock { self.lastAnswer = DispatchTime.now().uptimeNanoseconds }
+        switch detector.tick() {
+        case .ping:
+            DispatchQueue.main.async { [detector] in detector.answered() }
+            return
+        case .waiting:
+            return
+        case .hung(let misses):
+            guard !relaunching else { return }
+            relaunching = true
+            let seconds = Int(Self.interval) * misses
+            Log.app.fault("main thread unresponsive for about \(seconds, privacy: .public)s (\(misses, privacy: .public) missed checks); relaunching")
         }
-        let silent = DispatchTime.now().uptimeNanoseconds &- lock.withLock { lastAnswer }
-        guard silent > Self.limit, !relaunching else { return }
-        relaunching = true
-        Log.app.fault("main thread unresponsive for \(silent / NSEC_PER_SEC, privacy: .public)s; relaunching")
         // The frozen run's last lines are the whole point of the log file.
         LogFile.shared.flush()
         relaunch()

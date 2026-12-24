@@ -25,11 +25,18 @@ let package = Package(
             path: "Sources/MurmurAudio",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        // Main-thread hang detection by counting missed pings, apart from the app so it is testable.
+        .target(
+            name: "MurmurWatchdog",
+            path: "Sources/MurmurWatchdog",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .executableTarget(
             name: "dbVoiceAnywhere",
             dependencies: [
                 "MurmurDictionary",
                 "MurmurAudio",
+                "MurmurWatchdog",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "Sources/dbVoiceAnywhere",
@@ -48,6 +55,12 @@ let package = Package(
             name: "MurmurAudioTests",
             dependencies: ["MurmurAudio"],
             path: "Tests/MurmurAudioTests",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "MurmurWatchdogTests",
+            dependencies: ["MurmurWatchdog"],
+            path: "Tests/MurmurWatchdogTests",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]
