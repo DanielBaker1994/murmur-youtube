@@ -9,7 +9,7 @@ so `releases/latest/download/<zip>` is always the newest build. Other Macs never
 build: `~/.dotfiles/setup.sh apps` installs from that release. `make
 install` here builds the same zip and hands it to `setup.sh apps` — ONE install path for every
 Mac; never add another install script. No versioned (`vX.Y.Z`) releases. Same rule in bansho,
-twigly and murmur-youtube.
+twigly and dbVoiceAnywhere.
 
 Read this before changing anything. It is written for a coding agent picking the project up
 cold, and it is mostly a list of things that look wrong but aren't, plus things that look
@@ -70,7 +70,7 @@ omits it; everything else, including the whole UI suite, builds and tests on mac
 half a second.
 
 **`swift build` fails with "input file was modified during the build."** The repo is at
-`~/src/murmur-youtube` (not synced any more), but **always build with `make`**: it keeps
+`~/src/dbVoiceAnywhere` (not synced any more), but **always build with `make`**: it keeps
 `--scratch-path` in `~/Library/Caches` and applies the SDK macro-plugin workaround.
 
 **A bare `swift build` or `swift test` also fails with "plugin for module 'SwiftUIMacros'

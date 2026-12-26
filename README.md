@@ -65,7 +65,7 @@ machine. Then quit System Settings entirely (⌘Q) before reopening — that pan
 list and will otherwise show the row you just deleted.
 
 > **Keep the build out of synced folders** (`~/Desktop`, `~/Documents`): the sync engine can
-> corrupt an `.app` signature. The repo lives at `~/src/murmur-youtube`; `make install` puts the running copy in `/Applications`.
+> corrupt an `.app` signature. The repo lives at `~/src/dbVoiceAnywhere`; `make install` puts the running copy in `/Applications`.
 
 Other targets: `make app` (bundle only), `make run` (run in place), `make clean`.
 
