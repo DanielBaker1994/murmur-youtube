@@ -42,10 +42,10 @@ enum DailyPhoto {
         guard !urls.isEmpty else { return nil }
         let url = urls[index(for: .now, count: urls.count)]
         guard let image = NSImage(contentsOf: url), image.isValid else {
-            Log.app.error("daily photo \(url.lastPathComponent, privacy: .public) could not be decoded")
+            Log.app.error("daily photo \(url.lastPathComponent) could not be decoded")
             return nil
         }
-        Log.app.info("daily photo: \(url.lastPathComponent, privacy: .public)")
+        Log.app.info("daily photo: \(url.lastPathComponent)")
         return image
     }()
 

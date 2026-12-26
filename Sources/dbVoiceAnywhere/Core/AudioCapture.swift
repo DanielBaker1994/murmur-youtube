@@ -146,7 +146,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         isRunning = true
         let ms = Int(Date().timeIntervalSince(began) * 1000)
-        Log.audio.info("capture started on \(self.deviceName, privacy: .public)\(binding == nil ? " (system default)" : "", privacy: .public) — native \(nativeFormat.sampleRate)Hz \(nativeFormat.channelCount)ch, opened in \(ms)ms\(rebuilt ? " (new engine)" : "", privacy: .public)")
+        Log.audio.info("capture started on \(self.deviceName)\(binding == nil ? " (system default)" : "") — native \(nativeFormat.sampleRate)Hz \(nativeFormat.channelCount)ch, opened in \(ms)ms\(rebuilt ? " (new engine)" : "")")
     }
 
     private func buildEngine(on binding: InputDevice?) {
@@ -161,7 +161,7 @@ final class AudioCapture: @unchecked Sendable {
                 unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                 &id, UInt32(MemoryLayout<AudioDeviceID>.size))
             if status != noErr {
-                Log.audio.error("could not select input \(binding.name, privacy: .public): \(status)")
+                Log.audio.error("could not select input \(binding.name): \(status)")
             }
         }
 
@@ -195,7 +195,7 @@ final class AudioCapture: @unchecked Sendable {
         engineIsStale = true
         guard isRunning else { return }
 
-        Log.audio.info("audio configuration changed mid-capture on \(self.deviceName, privacy: .public); restarting (attempt \(attempt))")
+        Log.audio.info("audio configuration changed mid-capture on \(self.deviceName); restarting (attempt \(attempt))")
         lock.withLock {
             segmentBuffers = 0
             segmentPeak = 0
@@ -215,7 +215,7 @@ final class AudioCapture: @unchecked Sendable {
             // A device mid-switch can refuse to start for a moment. Keep the capture
             // "running" from the caller's side and try again shortly.
             isRunning = true
-            Log.audio.error("restart after configuration change failed: \(error.localizedDescription, privacy: .public)")
+            Log.audio.error("restart after configuration change failed: \(error.localizedDescription)")
             guard attempt < 5 else { return }
             let next = generation
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -264,7 +264,7 @@ final class AudioCapture: @unchecked Sendable {
             return nil
         }
         if let error {
-            Log.audio.error("converter flush failed: \(error.localizedDescription, privacy: .public)")
+            Log.audio.error("converter flush failed: \(error.localizedDescription)")
             return nil
         }
         guard status != .error, tail.frameLength > 0 else { return nil }
@@ -314,7 +314,7 @@ final class AudioCapture: @unchecked Sendable {
         }
 
         if let error {
-            Log.audio.error("conversion failed: \(error.localizedDescription, privacy: .public)")
+            Log.audio.error("conversion failed: \(error.localizedDescription)")
             return
         }
         guard status != .error, converted.frameLength > 0 else { return }

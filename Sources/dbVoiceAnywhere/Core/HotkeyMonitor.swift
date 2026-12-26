@@ -103,7 +103,7 @@ final class HotkeyMonitor {
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
 
-        Log.hotkey.info("listening for \(self.key.displayName, privacy: .public)")
+        Log.hotkey.info("listening for \(self.key.displayName)")
         return true
     }
 
@@ -129,7 +129,7 @@ final class HotkeyMonitor {
         // disabled key events go straight past it. Re-arm it, then reconcile with the real
         // key state: the release may well have gone by in the gap.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            Log.hotkey.error("event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input", privacy: .public)); re-arming")
+            Log.hotkey.error("event tap was disabled (\(type == .tapDisabledByTimeout ? "timeout" : "user input")); re-arming")
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             reconcile()
             return false
@@ -153,7 +153,7 @@ final class HotkeyMonitor {
     /// recording. The main queue is FIFO, so press and release still arrive in order.
     private func transition(to pressed: Bool, source: String) {
         isPressed = pressed
-        Log.hotkey.info("\(pressed ? "press" : "release", privacy: .public) via \(source, privacy: .public)")
+        Log.hotkey.info("\(pressed ? "press" : "release") via \(source)")
         if pressed {
             startReleaseWatch()
             DispatchQueue.main.async { [weak self] in self?.onPress?() }
@@ -173,7 +173,7 @@ final class HotkeyMonitor {
     private func reconcile() {
         let down = keyIsDown
         guard down != isPressed else { return }
-        Log.hotkey.error("missed a \(down ? "press" : "release", privacy: .public) of \(self.key.displayName, privacy: .public); recovering")
+        Log.hotkey.error("missed a \(down ? "press" : "release") of \(self.key.displayName); recovering")
         transition(to: down, source: "hardware poll")
     }
 

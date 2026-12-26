@@ -37,7 +37,7 @@ enum SettingsFile {
             try fm.moveItem(at: legacyURL, to: url)
             return url
         } catch {
-            Log.app.error("could not move murmur.toml to dbVoiceAnywhere.toml, reading the old file: \(error.localizedDescription, privacy: .public)")
+            Log.app.error("could not move murmur.toml to dbVoiceAnywhere.toml, reading the old file: \(error.localizedDescription)")
             return legacyURL
         }
     }

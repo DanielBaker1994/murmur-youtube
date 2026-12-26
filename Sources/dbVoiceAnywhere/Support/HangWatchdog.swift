@@ -45,7 +45,7 @@ final class HangWatchdog: @unchecked Sendable {
             guard !relaunching else { return }
             relaunching = true
             let seconds = Int(Self.interval) * misses
-            Log.app.fault("main thread unresponsive for about \(seconds, privacy: .public)s (\(misses, privacy: .public) missed checks); relaunching")
+            Log.app.fault("main thread unresponsive for about \(seconds)s (\(misses) missed checks); relaunching")
         }
         // The frozen run's last lines are the whole point of the log file.
         LogFile.shared.flush()
@@ -60,7 +60,7 @@ final class HangWatchdog: @unchecked Sendable {
         do {
             try reopen.run()
         } catch {
-            Log.app.fault("relaunch failed: \(error.localizedDescription, privacy: .public)")
+            Log.app.fault("relaunch failed: \(error.localizedDescription)")
         }
         // `_exit`, not `exit`: atexit handlers may want the blocked main thread.
         _exit(1)

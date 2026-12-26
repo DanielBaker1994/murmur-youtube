@@ -320,6 +320,8 @@ enum DS {
         /// rather than tracking the signal directly.
         static let needleAttack: TimeInterval = 0.30
         static let needleRelease: TimeInterval = 0.42
+        /// How long the meter keeps drawing after recording stops.
+        static let needleSettle: Duration = .seconds(1.5)
         /// Peak overshoot as a fraction of the step, before settling.
         static let needleOvershoot: Double = 0.06
     }

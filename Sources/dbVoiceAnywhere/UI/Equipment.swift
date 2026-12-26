@@ -282,8 +282,12 @@ struct VUMeter: View {
         var velocity: Double = 0
     }
 
+    /// True once the needle has had time to fall back after recording. A running timeline
+    /// redraws at the display's refresh rate, so it must stop when there is nothing to move.
+    @State private var isAtRest = true
+
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(paused: !isActive && isAtRest)) { timeline in
             Canvas { context, size in
                 draw(in: &context, size: size, at: timeline.date)
             }
@@ -300,6 +304,14 @@ struct VUMeter: View {
             RoundedRectangle(cornerRadius: DS.Radius.chip)
                 .strokeBorder(DS.Color.seam, lineWidth: DS.Border.hairline)
         )
+        .task(id: isActive) {
+            if isActive {
+                isAtRest = false
+            } else {
+                try? await Task.sleep(for: DS.Motion.needleSettle)
+                if !Task.isCancelled { isAtRest = true }
+            }
+        }
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, at date: Date) {

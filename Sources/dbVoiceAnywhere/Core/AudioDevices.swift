@@ -139,7 +139,7 @@ final class MicrophoneMonitor {
         let oldUIDs = devices.map(\.uid)
         refresh()
         guard defaultID != oldDefault || devices.map(\.uid) != oldUIDs else { return }
-        Log.audio.info("input devices changed; default is now \(self.defaultDevice?.name ?? "none", privacy: .public), \(self.devices.count) input(s)")
+        Log.audio.info("input devices changed; default is now \(self.defaultDevice?.name ?? "none"), \(self.devices.count) input(s)")
         // Only a new default input earns the headset another try. Starting an engine can
         // itself ripple the device list, and that must not undo the fallback it just made.
         if defaultID != oldDefault || bluetoothFallback.map({ !devices.contains($0) }) == true {

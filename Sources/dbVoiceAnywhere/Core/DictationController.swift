@@ -194,7 +194,7 @@ final class DictationController {
                 try await engine.prepare()
                 return engine
             } catch {
-                Log.speech.error("engine warm-up failed: \(error.localizedDescription, privacy: .public)")
+                Log.speech.error("engine warm-up failed: \(error.localizedDescription)")
                 return nil
             }
         }
@@ -309,7 +309,7 @@ final class DictationController {
                 }
                 let now = ContinuousClock.now
                 if now - began >= Self.maxHold {
-                    Log.app.error("hold exceeded \(Int(Self.maxHold.components.seconds), privacy: .public)s; finishing it")
+                    Log.app.error("hold exceeded \(Int(Self.maxHold.components.seconds))s; finishing it")
                     self.endDictation(.maxHold)
                     return
                 }
@@ -318,7 +318,7 @@ final class DictationController {
                     upSince = nil
                 } else if let up = upSince {
                     if now - up >= Self.keyUpGrace {
-                        Log.hotkey.error("key is up but still \(String(describing: self.state), privacy: .public); finishing the hold")
+                        Log.hotkey.error("key is up but still \(String(describing: self.state)); finishing the hold")
                         self.endDictation(.keyUpBackstop)
                         return
                     }
@@ -371,10 +371,10 @@ final class DictationController {
             // working mic straight away instead of losing another second.
             mics.bluetoothFallback = replacement
             binding = replacement
-            Log.audio.error("\(failing?.name ?? "input", privacy: .public) gave \(String(describing: health), privacy: .public) after 1s; switching to \(replacement.name, privacy: .public)")
+            Log.audio.error("\(failing?.name ?? "input") gave \(String(describing: health)) after 1s; switching to \(replacement.name)")
         case .reopen:
             binding = mics.binding(preferredUID: Settings.shared.preferredInputUID)
-            Log.audio.error("\(failing?.name ?? "input", privacy: .public) gave \(String(describing: health), privacy: .public) after 1s; reopening it")
+            Log.audio.error("\(failing?.name ?? "input") gave \(String(describing: health)) after 1s; reopening it")
         }
 
         do {
@@ -502,7 +502,7 @@ final class DictationController {
         // opens on key-down, so this measures the hold, not how long the engine took to
         // come up — a release before the engine is ready no longer throws the audio away.
         let held = mine.captureStarted ? Date().timeIntervalSince(capture.startedAt) : 0
-        Log.app.info("hold ended: \(reason.rawValue, privacy: .public), held \(String(format: "%.2f", held), privacy: .public)s, \(self.capture.bufferCount, privacy: .public) buffers")
+        Log.app.info("hold ended: \(reason.rawValue), held \(String(format: "%.2f", held))s, \(self.capture.bufferCount) buffers")
         guard capture.bufferCount >= 2 else {
             // Held long enough to have said something, yet the device delivered nothing.
             if held > 0.7 { reportDeadInput(.noBuffers) } else { cancelDictation(reason: "flick, \(capture.bufferCount) buffers") }
@@ -531,7 +531,7 @@ final class DictationController {
                   self.utterance === mine,
                   case .finishing = self.state
             else { return }
-            Log.app.error("dictation finish exceeded \(Int(deadline), privacy: .public)s; dropping back to idle")
+            Log.app.error("dictation finish exceeded \(Int(deadline))s; dropping back to idle")
             self.cancelDictation(reason: "finish watchdog")
         }
         finishWatchdog = watchdog
@@ -577,7 +577,7 @@ final class DictationController {
             // so it must not be something the user can accidentally switch off.
             let (output, corrections) = DictionaryStore.shared.corrector.apply(to: cleaned)
             if !corrections.isEmpty {
-                Log.speech.info("dictionary · \(corrections.count, privacy: .public) correction(s) applied")
+                Log.speech.info("dictionary · \(corrections.count) correction(s) applied")
             }
 
             recordRun(text: output, corrections: corrections)
@@ -599,7 +599,7 @@ final class DictationController {
     }
 
     private func cancelDictation(reason: String) {
-        Log.app.info("hold cancelled: \(reason, privacy: .public)")
+        Log.app.info("hold cancelled: \(reason)")
         let mine = utterance
         utterance = nil
         finishWatchdog?.cancel()
@@ -658,7 +658,7 @@ final class DictationController {
     }
 
     private func fail(_ message: String) {
-        Log.app.error("dictation failed: \(message, privacy: .public)")
+        Log.app.error("dictation failed: \(message)")
         let mine = utterance
         utterance = nil
         finishWatchdog?.cancel()

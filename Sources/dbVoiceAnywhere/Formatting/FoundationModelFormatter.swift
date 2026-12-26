@@ -82,7 +82,7 @@ struct FoundationModelFormatter: TextFormatter {
             }
             return cleaned
         } catch {
-            Log.speech.info("Foundation model cleanup failed (\(Self.describe(error), privacy: .public)) — falling back")
+            Log.speech.info("Foundation model cleanup failed (\(Self.describe(error))) — falling back")
             return await fallback.format(trimmed)
         }
     }
@@ -166,7 +166,7 @@ struct FoundationModelFormatter: TextFormatter {
         let vocabulary = Set(originalTokens)
         let invented = cleanedTokens.filter { !vocabulary.contains($0) }
         guard invented.isEmpty else {
-            Log.speech.info("cleanup rejected — invented words: \(invented.prefix(5).joined(separator: ", "), privacy: .public)")
+            Log.speech.info("cleanup rejected — invented words: \(invented.prefix(5).joined(separator: ", "))")
             return false
         }
 
@@ -180,7 +180,7 @@ struct FoundationModelFormatter: TextFormatter {
         //    real cleanups to 0.6–1.0 and leaves the failures below 0.2.
         let ratio = Double(cleanedTokens.count) / Double(max(1, spokenWordCount(original)))
         guard ratio >= 0.35, ratio <= 1.5 else {
-            Log.speech.info("cleanup rejected — length ratio \(ratio, format: .fixed(precision: 2))")
+            Log.speech.info("cleanup rejected — length ratio \(String(format: "%.2f", ratio))")
             return false
         }
 

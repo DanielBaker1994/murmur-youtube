@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RunLog.regenerate()
 
         observeState()
-        Log.app.info("dbVoiceAnywhere ready — hold \(Settings.shared.pushToTalkKey.displayName, privacy: .public) to dictate")
+        Log.app.info("dbVoiceAnywhere ready — hold \(Settings.shared.pushToTalkKey.displayName) to dictate")
     }
 
     /// `dbvoiceanywhere://clear` and `dbvoiceanywhere://show`, used by the legacy HTML dashboard and

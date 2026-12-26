@@ -27,7 +27,7 @@ enum TextInjector {
         case .inserted:
             Log.inject.info("inserted via AX (\(text.count) chars)")
         case .unverified(let reason):
-            Log.inject.info("AX insert not verified (\(reason, privacy: .public)) — pasting")
+            Log.inject.info("AX insert not verified (\(reason)) — pasting")
             insertViaPasteboard(text)
         }
     }

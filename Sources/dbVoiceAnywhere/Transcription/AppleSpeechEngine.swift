@@ -84,7 +84,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
         try await analyzer.prepareToAnalyze(in: format)
 
         isPrepared = true
-        Log.speech.info("SpeechAnalyzer prepared for \(resolvedLocale.identifier, privacy: .public)")
+        Log.speech.info("SpeechAnalyzer prepared for \(resolvedLocale.identifier)")
     }
 
     func start() async throws -> AsyncThrowingStream<TranscriptionChunk, Error> {
@@ -115,14 +115,14 @@ actor AppleSpeechEngine: TranscriptionEngine {
                 chunkContinuation.yield(TranscriptionChunk(text: final, isFinal: true))
                 chunkContinuation.finish()
             } catch {
-                Log.speech.error("results stream failed: \(error.localizedDescription, privacy: .public)")
+                Log.speech.error("results stream failed: \(error.localizedDescription)")
                 chunkContinuation.finish(throwing: error)
             }
         }
 
         try await analyzer.start(inputSequence: inputStream)
         isStarted = true
-        Log.speech.info("SpeechAnalyzer started for \(self.resolvedLocale?.identifier ?? "?", privacy: .public)")
+        Log.speech.info("SpeechAnalyzer started for \(self.resolvedLocale?.identifier ?? "?")")
 
         return chunks
     }
@@ -158,7 +158,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
                 do {
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
                 } catch {
-                    Log.speech.error("finalize failed: \(error.localizedDescription, privacy: .public)")
+                    Log.speech.error("finalize failed: \(error.localizedDescription)")
                     await analyzer.cancelAndFinishNow()
                 }
             }
@@ -223,7 +223,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
         contextPhrases = phrases
         try? await analyzer.setContext(Self.context(for: phrases))
         if !phrases.isEmpty {
-            Log.speech.info("biasing with \(phrases.count, privacy: .public) dictionary phrase(s)")
+            Log.speech.info("biasing with \(phrases.count) dictionary phrase(s)")
         }
     }
 

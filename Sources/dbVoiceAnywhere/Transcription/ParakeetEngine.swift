@@ -57,7 +57,7 @@ actor ParakeetEngine: TranscriptionEngine {
         do {
             samples.append(contentsOf: try converter.resampleBuffer(buffer))
         } catch {
-            Log.speech.error("Parakeet: audio conversion failed — \(error.localizedDescription, privacy: .public)")
+            Log.speech.error("Parakeet: audio conversion failed — \(error.localizedDescription)")
         }
     }
 
@@ -85,8 +85,8 @@ actor ParakeetEngine: TranscriptionEngine {
             let audioSeconds = Double(samples.count) / 16_000
 
             Log.speech.info("""
-                Parakeet: \(audioSeconds, format: .fixed(precision: 1))s audio in \
-                \(elapsed, format: .fixed(precision: 2))s (\(audioSeconds / max(elapsed, 0.0001), format: .fixed(precision: 0))× realtime)
+                Parakeet: \(String(format: "%.1f", audioSeconds))s audio in \
+                \(String(format: "%.2f", elapsed))s (\(String(format: "%.0f", audioSeconds / max(elapsed, 0.0001)))× realtime)
                 """)
 
             continuation?.yield(
@@ -96,7 +96,7 @@ actor ParakeetEngine: TranscriptionEngine {
                 )
             )
         } catch {
-            Log.speech.error("Parakeet failed: \(error.localizedDescription, privacy: .public)")
+            Log.speech.error("Parakeet failed: \(error.localizedDescription)")
             continuation?.finish(throwing: error)
             continuation = nil
         }
@@ -156,12 +156,12 @@ actor ParakeetModels {
                 let stage = Self.isDownloaded
                     ? "loading models from disk"
                     : "downloading models (~470 MB, one time)"
-                Log.speech.info("Parakeet: \(stage, privacy: .public)")
+                Log.speech.info("Parakeet: \(stage)")
                 let started = Date()
                 let models = try await AsrModels.downloadAndLoad(version: .v3, encoderPrecision: .int8)
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
-                Log.speech.info("Parakeet: ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1))s")
+                Log.speech.info("Parakeet: ready in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
                 return manager
             }
             throw ParakeetUnavailable.downloadsDisabled
