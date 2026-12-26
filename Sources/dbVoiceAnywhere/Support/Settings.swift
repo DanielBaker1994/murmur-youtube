@@ -17,16 +17,34 @@ enum SpeechEngineChoice: String, CaseIterable, Sendable {
     }
 }
 
-/// `~/external/murmur.toml`: this Mac's settings as flat `key = value` lines (~/.dotfiles/CONVENTIONS.md).
+/// `~/external/dbVoiceAnywhere.toml`: this Mac's settings as flat `key = value` lines (~/.dotfiles/CONVENTIONS.md).
 /// The Settings window rewrites it; hand edits are read at the next launch.
 enum SettingsFile {
     static var url: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("external/dbVoiceAnywhere.toml")
+    }
+
+    /// The pre-rename file name.
+    private static var legacyURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("external/murmur.toml")
+    }
+
+    /// Moves murmur.toml to the new name when only the old exists; returns the file to read.
+    private static func migrate() -> URL {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: url.path), fm.fileExists(atPath: legacyURL.path) else { return url }
+        do {
+            try fm.moveItem(at: legacyURL, to: url)
+            return url
+        } catch {
+            Log.app.error("could not move murmur.toml to dbVoiceAnywhere.toml, reading the old file: \(error.localizedDescription, privacy: .public)")
+            return legacyURL
+        }
     }
 
     /// The file's keys and values (quotes removed), or nil when there is no file yet.
     static func read() -> [String: String]? {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        guard let text = try? String(contentsOf: migrate(), encoding: .utf8) else { return nil }
         var out: [String: String] = [:]
         for raw in text.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -45,7 +63,7 @@ enum SettingsFile {
 
     /// Rewrites the whole file: a short header, then one `key = value` line per setting.
     static func write(_ lines: [(key: String, value: String, note: String)]) {
-        var text = "# ~/external/murmur.toml: dbVoiceAnywhere settings for this Mac (written by its Settings window;\n"
+        var text = "# ~/external/dbVoiceAnywhere.toml: dbVoiceAnywhere settings for this Mac (written by its Settings window;\n"
         text += "# hand edits are read at launch). Never in a repo.\n"
         for l in lines { text += "\n# \(l.note)\n\(l.key) = \(l.value)\n" }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -90,7 +108,7 @@ final class Settings {
         didSet { save() }
     }
 
-    /// The old UserDefaults keys: read once, when ~/external/murmur.toml does not exist yet.
+    /// The old UserDefaults keys: read once, when ~/external/dbVoiceAnywhere.toml does not exist yet.
     private enum Keys {
         static let preferredInputUID = "preferredInputUID"
         static let pushToTalkKey = "pushToTalkKey"
